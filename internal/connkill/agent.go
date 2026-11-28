@@ -211,7 +211,7 @@ func (a *Agent) Watch(ctx context.Context, interval time.Duration) error {
 	}
 }
 
-// watchOnce opens a Watch on the ConfigMap and processes events until the watch closes or context is cancelled.
+// watchOnce opens a Watch on the ConfigMap and processes events until the watch closes or context is canceled.
 func (a *Agent) watchOnce(ctx context.Context) error {
 	fieldSelector := fields.OneTermEqualSelector("metadata.name", ConfigMapName).String()
 
