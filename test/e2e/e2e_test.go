@@ -177,7 +177,7 @@ var _ = Describe("Manager", Ordered, func() {
 			Eventually(verifyControllerUp).Should(Succeed())
 		})
 
-			It("should ensure the metrics endpoint is serving metrics", func() {
+		It("should ensure the metrics endpoint is serving metrics", func() {
 			By("creating a ClusterRoleBinding for the service account to allow access to metrics")
 			cmd := exec.Command("kubectl", "create", "clusterrolebinding", metricsRoleBindingName,
 				"--clusterrole=k8s-failover-manager-metrics-reader",
@@ -269,67 +269,67 @@ var _ = Describe("Manager", Ordered, func() {
 				g.Expect(metricsOutput).NotTo(BeEmpty())
 				g.Expect(metricsOutput).To(ContainSubstring("< HTTP/1.1 200 OK"))
 			}
-				Eventually(verifyMetricsAvailable, 2*time.Minute).Should(Succeed())
-			})
+			Eventually(verifyMetricsAvailable, 2*time.Minute).Should(Succeed())
+		})
 
-			// +kubebuilder:scaffold:e2e-webhooks-checks
+		// +kubebuilder:scaffold:e2e-webhooks-checks
 
-			It("should reconcile a FailoverService sample and create the managed Service", func() {
-				samplePath, err := resolveSamplePath()
-				Expect(err).NotTo(HaveOccurred(), "Failed to resolve sample FailoverService path")
-				By("applying the FailoverService sample")
-				cmd := exec.Command("kubectl", "apply", "-f", samplePath)
-				_, err = utils.Run(cmd)
-				Expect(err).NotTo(HaveOccurred(), "Failed to apply sample FailoverService")
+		It("should reconcile a FailoverService sample and create the managed Service", func() {
+			samplePath, err := resolveSamplePath()
+			Expect(err).NotTo(HaveOccurred(), "Failed to resolve sample FailoverService path")
+			By("applying the FailoverService sample")
+			cmd := exec.Command("kubectl", "apply", "-f", samplePath)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to apply sample FailoverService")
 
-				defer func() {
-					// Remove finalizer first to prevent hanging on delete
-					patchCmd := exec.Command("kubectl", "patch", "failoverservice", "mysql-failover",
-						"-n", "default", "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
-					_, _ = utils.Run(patchCmd)
-					cleanupCmd := exec.Command("kubectl", "delete", "-f", samplePath, "--ignore-not-found=true", "--timeout=30s")
-					_, _ = utils.Run(cleanupCmd)
-					cleanupSvcCmd := exec.Command("kubectl", "delete", "service", "mysql-dns-alias", "-n", "default", "--ignore-not-found=true")
-					_, _ = utils.Run(cleanupSvcCmd)
-				}()
+			defer func() {
+				// Remove finalizer first to prevent hanging on delete
+				patchCmd := exec.Command("kubectl", "patch", "failoverservice", "mysql-failover",
+					"-n", "default", "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
+				_, _ = utils.Run(patchCmd)
+				cleanupCmd := exec.Command("kubectl", "delete", "-f", samplePath, "--ignore-not-found=true", "--timeout=30s")
+				_, _ = utils.Run(cleanupCmd)
+				cleanupSvcCmd := exec.Command("kubectl", "delete", "service", "mysql-dns-alias", "-n", "default", "--ignore-not-found=true")
+				_, _ = utils.Run(cleanupSvcCmd)
+			}()
 
-				By("verifying the managed Service becomes an ExternalName Service")
-				Eventually(func(g Gomega) {
-					typeCmd := exec.Command("kubectl", "get", "service", "mysql-dns-alias", "-n", "default", "-o", "jsonpath={.spec.type}")
-					svcType, err := utils.Run(typeCmd)
-					if err != nil {
-						logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager",
-							"-n", namespace, "--tail=30")
-						logs, _ := utils.Run(logCmd)
-						_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs:\n%s\n", logs)
+			By("verifying the managed Service becomes an ExternalName Service")
+			Eventually(func(g Gomega) {
+				typeCmd := exec.Command("kubectl", "get", "service", "mysql-dns-alias", "-n", "default", "-o", "jsonpath={.spec.type}")
+				svcType, err := utils.Run(typeCmd)
+				if err != nil {
+					logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager",
+						"-n", namespace, "--tail=30")
+					logs, _ := utils.Run(logCmd)
+					_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs:\n%s\n", logs)
 
-						statusCmd := exec.Command("kubectl", "get", "failoverservice", "mysql-failover",
-							"-n", "default", "-o", "yaml")
-						status, _ := utils.Run(statusCmd)
-						_, _ = fmt.Fprintf(GinkgoWriter, "FailoverService:\n%s\n", status)
+					statusCmd := exec.Command("kubectl", "get", "failoverservice", "mysql-failover",
+						"-n", "default", "-o", "yaml")
+					status, _ := utils.Run(statusCmd)
+					_, _ = fmt.Fprintf(GinkgoWriter, "FailoverService:\n%s\n", status)
 
-						eventsCmd := exec.Command("kubectl", "get", "events", "-n", "default",
-							"--field-selector", "involvedObject.name=mysql-failover", "--sort-by=.lastTimestamp")
-						events, _ := utils.Run(eventsCmd)
-						_, _ = fmt.Fprintf(GinkgoWriter, "Events:\n%s\n", events)
-					}
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(svcType).To(Equal("ExternalName"))
+					eventsCmd := exec.Command("kubectl", "get", "events", "-n", "default",
+						"--field-selector", "involvedObject.name=mysql-failover", "--sort-by=.lastTimestamp")
+					events, _ := utils.Run(eventsCmd)
+					_, _ = fmt.Fprintf(GinkgoWriter, "Events:\n%s\n", events)
+				}
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(svcType).To(Equal("ExternalName"))
 
-					nameCmd := exec.Command("kubectl", "get", "service", "mysql-dns-alias", "-n", "default", "-o", "jsonpath={.spec.externalName}")
-					externalName, err := utils.Run(nameCmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(externalName).To(Equal("mysql-primary.example.com"))
-				}, 2*time.Minute, time.Second).Should(Succeed())
-			})
+				nameCmd := exec.Command("kubectl", "get", "service", "mysql-dns-alias", "-n", "default", "-o", "jsonpath={.spec.externalName}")
+				externalName, err := utils.Run(nameCmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(externalName).To(Equal("mysql-primary.mysql.svc.cluster.local"))
+			}, 2*time.Minute, time.Second).Should(Succeed())
+		})
 
-			It("should toggle failover and failback correctly", func() {
-				const crName = "failover-toggle-test"
-				const svcName = "failover-toggle-svc"
-				const primaryAddr = "primary.toggle.example.com"
-				const failoverAddr = "failover.toggle.example.com"
+		It("should toggle failover and failback correctly", func() {
+			const crName = "failover-toggle-test"
+			const svcName = "failover-toggle-svc"
+			const primaryAddr = "primary.toggle.example.com"
+			const failoverAddr = "failover.toggle.example.com"
 
-				cr := strings.NewReader(fmt.Sprintf(`apiVersion: k8s-failover.zyno.io/v1alpha1
+			cr := strings.NewReader(fmt.Sprintf(`apiVersion: k8s-failover.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: %s
@@ -349,69 +349,69 @@ spec:
     failoverModeAddress: %s
 `, crName, svcName, primaryAddr, failoverAddr, primaryAddr, failoverAddr))
 
-				defer func() {
-					patchCmd := exec.Command("kubectl", "patch", "failoverservice", crName,
-						"-n", "default", "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
-					_, _ = utils.Run(patchCmd)
-					cleanupCmd := exec.Command("kubectl", "delete", "failoverservice", crName, "-n", "default", "--ignore-not-found=true", "--timeout=30s")
-					_, _ = utils.Run(cleanupCmd)
-					cleanupSvcCmd := exec.Command("kubectl", "delete", "service", svcName, "-n", "default", "--ignore-not-found=true")
-					_, _ = utils.Run(cleanupSvcCmd)
-				}()
+			defer func() {
+				patchCmd := exec.Command("kubectl", "patch", "failoverservice", crName,
+					"-n", "default", "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
+				_, _ = utils.Run(patchCmd)
+				cleanupCmd := exec.Command("kubectl", "delete", "failoverservice", crName, "-n", "default", "--ignore-not-found=true", "--timeout=30s")
+				_, _ = utils.Run(cleanupCmd)
+				cleanupSvcCmd := exec.Command("kubectl", "delete", "service", svcName, "-n", "default", "--ignore-not-found=true")
+				_, _ = utils.Run(cleanupSvcCmd)
+			}()
 
-				By("creating the FailoverService CR")
-				cmd := exec.Command("kubectl", "apply", "-f", "-")
-				cmd.Stdin = cr
-				_, err := utils.Run(cmd)
-				Expect(err).NotTo(HaveOccurred(), "Failed to create FailoverService")
+			By("creating the FailoverService CR")
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = cr
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create FailoverService")
 
-				By("verifying initial Service externalName is the primary address")
-				Eventually(func(g Gomega) {
-					nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
-					externalName, err := utils.Run(nameCmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(externalName).To(Equal(primaryAddr))
-				}, 2*time.Minute, time.Second).Should(Succeed())
+			By("verifying initial Service externalName is the primary address")
+			Eventually(func(g Gomega) {
+				nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
+				externalName, err := utils.Run(nameCmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(externalName).To(Equal(primaryAddr))
+			}, 2*time.Minute, time.Second).Should(Succeed())
 
-				By("patching failoverActive to true")
-				cmd = exec.Command("kubectl", "patch", "failoverservice", crName, "-n", "default",
-					"--type=merge", "-p", `{"spec":{"failoverActive":true}}`)
-				_, err = utils.Run(cmd)
-				Expect(err).NotTo(HaveOccurred(), "Failed to patch failoverActive to true")
+			By("patching failoverActive to true")
+			cmd = exec.Command("kubectl", "patch", "failoverservice", crName, "-n", "default",
+				"--type=merge", "-p", `{"spec":{"failoverActive":true}}`)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to patch failoverActive to true")
 
-				By("verifying Service externalName switches to the failover address")
-				Eventually(func(g Gomega) {
-					nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
-					externalName, err := utils.Run(nameCmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(externalName).To(Equal(failoverAddr))
-				}, 2*time.Minute, time.Second).Should(Succeed())
+			By("verifying Service externalName switches to the failover address")
+			Eventually(func(g Gomega) {
+				nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
+				externalName, err := utils.Run(nameCmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(externalName).To(Equal(failoverAddr))
+			}, 2*time.Minute, time.Second).Should(Succeed())
 
-				By("verifying transition has completed (status.transition is empty)")
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "failoverservice", crName, "-n", "default",
-						"-o", "jsonpath={.status.transition}")
-					output, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(output).To(BeEmpty(), "expected status.transition to be cleared after transition completes")
-				}, 2*time.Minute, time.Second).Should(Succeed())
+			By("verifying transition has completed (status.transition is empty)")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "failoverservice", crName, "-n", "default",
+					"-o", "jsonpath={.status.transition}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(BeEmpty(), "expected status.transition to be cleared after transition completes")
+			}, 2*time.Minute, time.Second).Should(Succeed())
 
-				By("patching failoverActive back to false (failback)")
-				cmd = exec.Command("kubectl", "patch", "failoverservice", crName, "-n", "default",
-					"--type=merge", "-p", `{"spec":{"failoverActive":false}}`)
-				_, err = utils.Run(cmd)
-				Expect(err).NotTo(HaveOccurred(), "Failed to patch failoverActive to false")
+			By("patching failoverActive back to false (failback)")
+			cmd = exec.Command("kubectl", "patch", "failoverservice", crName, "-n", "default",
+				"--type=merge", "-p", `{"spec":{"failoverActive":false}}`)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to patch failoverActive to false")
 
-				By("verifying Service externalName returns to the primary address")
-				Eventually(func(g Gomega) {
-					nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
-					externalName, err := utils.Run(nameCmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(externalName).To(Equal(primaryAddr))
-				}, 2*time.Minute, time.Second).Should(Succeed())
-			})
+			By("verifying Service externalName returns to the primary address")
+			Eventually(func(g Gomega) {
+				nameCmd := exec.Command("kubectl", "get", "service", svcName, "-n", "default", "-o", "jsonpath={.spec.externalName}")
+				externalName, err := utils.Run(nameCmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(externalName).To(Equal(primaryAddr))
+			}, 2*time.Minute, time.Second).Should(Succeed())
 		})
 	})
+})
 
 func resolveSamplePath() (string, error) {
 	_, thisFile, _, ok := runtime.Caller(0)

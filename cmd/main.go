@@ -128,10 +128,10 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "e40b61bb.zyno.io",
-		// Remote kubeconfig Secrets may be granted by name. Read them directly
-		// so the manager only needs get and cannot start a cluster-wide watch.
+		// Remote kubeconfigs and disconnect signals use direct reads so they
+		// do not require cluster-wide list or watch permissions.
 		Client: client.Options{Cache: &client.CacheOptions{
-			DisableFor: []client.Object{&corev1.Secret{}},
+			DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}},
 		}},
 	})
 	if err != nil {
