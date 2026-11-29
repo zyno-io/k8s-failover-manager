@@ -18,13 +18,17 @@ import (
 // and destroys TCP connections to the given destination IP in each one.
 // Returns the total number of connections killed and total per-socket destroy errors.
 func KillConnectionsAllNamespaces(destIP net.IP) (killed, errCount int, err error) {
+	return killConnectionsAllNamespaces(destIP, 0)
+}
+
+func killConnectionsAllNamespaces(destIP net.IP, destPort uint16) (killed, errCount int, err error) {
 	namespaces, err := enumerateNetworkNamespaces()
 	if err != nil {
 		return 0, 0, fmt.Errorf("enumerating network namespaces: %w", err)
 	}
 
 	for _, nsPath := range namespaces {
-		nsKilled, nsErrors, nsErr := killInNamespace(nsPath, destIP)
+		nsKilled, nsErrors, nsErr := killInNamespace(nsPath, destIP, destPort)
 		killed += nsKilled
 		errCount += nsErrors
 		if nsErr != nil {
@@ -72,7 +76,7 @@ func enumerateNetworkNamespaces() ([]string, error) {
 }
 
 // killInNamespace enters a network namespace and kills connections to destIP.
-func killInNamespace(nsPath string, destIP net.IP) (killed, errCount int, err error) {
+func killInNamespace(nsPath string, destIP net.IP, destPort uint16) (killed, errCount int, err error) {
 	// Lock this goroutine to an OS thread (required for setns)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -101,7 +105,7 @@ func killInNamespace(nsPath string, destIP net.IP) (killed, errCount int, err er
 	}
 
 	// Kill connections in this namespace
-	killed, errCount, killErr := DestroySocketsByDestIP(destIP)
+	killed, errCount, killErr := destroySocketsByDestination(destIP, destPort)
 
 	// Always restore original namespace
 	if err := unix.Setns(origNS, unix.CLONE_NEWNET); err != nil {

@@ -78,3 +78,19 @@ func TestNativeEndian_Initialized(t *testing.T) {
 		t.Fatal("expected nativeEndian to be initialized after init()")
 	}
 }
+
+func TestMatchesOnlySelectedDestinationPort(t *testing.T) {
+	ip := net.ParseIP("192.0.2.5")
+	var msg inetDiagMsg
+	copy(msg.ID.Dst[:], ip.To4())
+	msg.ID.DPort = [2]byte{0x15, 0x38} // 5432 in network byte order.
+	if !matchesDestination(msg, ip, unix.AF_INET, 5432) {
+		t.Fatal("expected the selected destination to match")
+	}
+	if matchesDestination(msg, ip, unix.AF_INET, 3306) {
+		t.Fatal("matched a different port on the same address")
+	}
+	if !matchesDestination(msg, ip, unix.AF_INET, 0) {
+		t.Fatal("legacy IP-only match should still match")
+	}
+}

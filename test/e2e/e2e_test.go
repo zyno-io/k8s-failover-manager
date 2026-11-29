@@ -319,7 +319,7 @@ var _ = Describe("Manager", Ordered, func() {
 					nameCmd := exec.Command("kubectl", "get", "service", "mysql-dns-alias", "-n", "default", "-o", "jsonpath={.spec.externalName}")
 					externalName, err := utils.Run(nameCmd)
 					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(externalName).To(Equal("mysql-primary.example.com"))
+					g.Expect(externalName).To(Equal("mysql-primary.mysql.svc.cluster.local"))
 				}, 2*time.Minute, time.Second).Should(Succeed())
 			})
 

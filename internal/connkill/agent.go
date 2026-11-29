@@ -53,7 +53,8 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	legacyNodePrefix := "kill_" + a.NodeName + "_"
 
 	for key, signalData := range cm.Data {
-		if !strings.HasPrefix(key, "kill_") {
+		_, scoped := strings.CutPrefix(key, "cut_")
+		if !scoped && !strings.HasPrefix(key, "kill_") {
 			continue
 		}
 
@@ -78,8 +79,18 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 		}
 
 		seqKey := strings.TrimPrefix(key, "kill_")
-		if signal.Seq <= a.lastSeq[seqKey] {
-			continue // already processed
+		ackKey := "ack_" + seqKey
+		if scoped {
+			if signal.Port == 0 || signal.Node != a.NodeName || signal.Token == "" || signal.ExpiresAt == nil || !time.Now().Before(signal.ExpiresAt.Time) {
+				continue
+			}
+			ackKey = "done_" + strings.TrimPrefix(key, "cut_")
+			var ack KillAck
+			if json.Unmarshal([]byte(cm.Data[ackKey]), &ack) == nil && ack.Token == signal.Token {
+				continue
+			}
+		} else if signal.Seq <= a.lastSeq[seqKey] {
+			continue
 		}
 
 		agentLog.Info("Processing kill signal", "ip", signal.IP, "seq", signal.Seq, "node", a.NodeName, "key", key)
@@ -90,7 +101,7 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 			continue
 		}
 
-		killed, errCount, err := KillConnectionsAllNamespaces(destIP)
+		killed, errCount, err := killConnectionsAllNamespaces(destIP, signal.Port)
 		if err != nil {
 			agentLog.Error(err, "Error killing connections", "ip", signal.IP)
 			errCount++
@@ -99,14 +110,15 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 		agentLog.Info("Kill complete", "ip", signal.IP, "killed", killed, "errors", errCount)
 
 		// Write ACK using the exact key suffix so CheckAcks can match deterministically.
-		ackKey := "ack_" + seqKey
 		if err := a.writeAck(ctx, ackKey, signal.Seq, signal.Token, signal.FSNamespace, signal.FSName, killed, errCount); err != nil {
 			agentLog.Error(err, "Failed to write ACK", "key", ackKey)
 			// Do not advance lastSeq unless ACK persistence succeeded; otherwise
 			// we'd suppress retries and the controller could time out waiting.
 			continue
 		}
-		a.lastSeq[seqKey] = signal.Seq
+		if !scoped {
+			a.lastSeq[seqKey] = signal.Seq
+		}
 	}
 
 	return nil
@@ -158,14 +170,13 @@ func (a *Agent) initFromConfigMap(ctx context.Context) {
 
 	// Seed from ACK keys, not kill keys. ACKs represent completed work;
 	// kill signals without a matching ACK still need processing.
-	prefix := "ack_"
 	a.lastSeq = make(map[string]int64)
 
 	for key, ackData := range cm.Data {
-		if !strings.HasPrefix(key, prefix) {
+		seqKey, legacy := strings.CutPrefix(key, "ack_")
+		if !legacy {
 			continue
 		}
-		seqKey := strings.TrimPrefix(key, prefix)
 		var ack KillAck
 		if err := json.Unmarshal([]byte(ackData), &ack); err != nil {
 			continue

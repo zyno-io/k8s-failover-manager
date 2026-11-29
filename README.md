@@ -224,7 +224,7 @@ mysql-failover   mysql-dns-alias  true              ExecutingPreActions    3    
 
 ### Force-Advancing a Stuck Transition
 
-If a transition gets stuck (e.g. a Job times out), you can force-advance past the current phase:
+For transitions without required pre-actions, use the force-advance annotation to skip a stuck phase.
 
 ```sh
 kubectl annotate failoverservice mysql-failover k8s-failover.zyno.io/force-advance=true
@@ -241,8 +241,34 @@ Each action type supports different use cases:
 | `scale` | Scale Deployments/StatefulSets up or down | Synchronous (or async with `waitReady: true`) |
 | `waitReady` | Wait for replicas to become ready | Polls until ready or timeout (default 300s) |
 | `waitRemote` | Wait for remote cluster phase/action | Polls remote until condition met or timeout |
+| `tcpDisconnect` | Close an old TCP peer on inventoried local client nodes | Waits for every listed node to acknowledge the exact address and port |
 
-Actions run sequentially within each phase. Set `ignoreFailure: true` on an action to continue the pipeline even if it fails.
+Actions run sequentially within each phase. Set `ignoreFailure: true` for optional
+actions. A pre-action marked `required: true`, or any `tcpDisconnect`, pins
+the pre-action configuration for that transition. Every required action must
+succeed before the Service moves. Force-advance is disabled for the operation
+and the later legacy IP-wide flush is skipped.
+
+Use `tcpDisconnect` after closing admission to the old service and before
+waiting for database-side transactions to settle. Set the literal peer as
+visible to the client socket and list all expected local Kubernetes nodes.
+Each request covers one address and port. Agents must support the port-scoped
+signal and respond within 60 seconds. Missing agents and errors block the
+transition. Configure distinct actions for additional peers. The following is
+one item in a cluster's `onFailover.preActions`:
+
+```yaml
+- name: disconnect-old-postgres
+  tcpDisconnect:
+    address: 192.0.2.20
+    port: 5432
+    nodes:
+      - client-node-a
+      - client-node-b
+```
+
+A disconnect acknowledgment reports agent execution. Confirm the database
+fence and final replication position separately.
 
 ### Address Resolution
 
