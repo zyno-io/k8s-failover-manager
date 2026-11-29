@@ -80,7 +80,7 @@ spec:
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -184,6 +184,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -225,6 +229,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -292,18 +324,24 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
+                        maxItems: 64
                         type: array
                       preActions:
                         description: preActions are executed before the Service update.
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -407,6 +445,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -448,6 +490,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -515,13 +585,22 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: required and tcpDisconnect actions belong in preActions
+                      rule: '!has(self.postActions) || self.postActions.all(a, !has(a.tcpDisconnect)
+                        && (!has(a.required) || !a.required))'
                   onFailover:
                     description: onFailover defines actions to run when transitioning
                       to failover.
@@ -531,7 +610,7 @@ spec:
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -635,6 +714,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -676,6 +759,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -743,18 +854,24 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
+                        maxItems: 64
                         type: array
                       preActions:
                         description: preActions are executed before the Service update.
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -858,6 +975,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -899,6 +1020,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -966,13 +1115,22 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: required and tcpDisconnect actions belong in preActions
+                      rule: '!has(self.postActions) || self.postActions.all(a, !has(a.tcpDisconnect)
+                        && (!has(a.required) || !a.required))'
                   primaryModeAddress:
                     description: primaryModeAddress is the address the local Service
                       gets set to in primary mode.
@@ -1032,7 +1190,7 @@ spec:
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -1136,6 +1294,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -1177,6 +1339,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -1244,18 +1434,24 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
+                        maxItems: 64
                         type: array
                       preActions:
                         description: preActions are executed before the Service update.
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -1359,6 +1555,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -1400,6 +1600,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -1467,13 +1695,22 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: required and tcpDisconnect actions belong in preActions
+                      rule: '!has(self.postActions) || self.postActions.all(a, !has(a.tcpDisconnect)
+                        && (!has(a.required) || !a.required))'
                   onFailover:
                     description: onFailover defines actions to run when transitioning
                       to failover.
@@ -1483,7 +1720,7 @@ spec:
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -1587,6 +1824,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -1628,6 +1869,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -1695,18 +1964,24 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
+                        maxItems: 64
                         type: array
                       preActions:
                         description: preActions are executed before the Service update.
                         items:
                           description: |-
                             FailoverAction defines a single action to execute during a transition.
-                            Exactly one of http, job, scale, waitReady, or waitRemote must be set.
+                            Exactly one action configuration must be set.
                           properties:
                             http:
                               description: http defines an HTTP request action.
@@ -1810,6 +2085,10 @@ spec:
                                 this action.
                               minLength: 1
                               type: string
+                            required:
+                              description: required prevents manual skips and pins
+                                the pre-action configuration for the transition.
+                              type: boolean
                             retryIntervalSeconds:
                               description: retryIntervalSeconds overrides the default
                                 retry/poll interval for this action. Defaults to 5.
@@ -1851,6 +2130,34 @@ spec:
                               - kind
                               - name
                               - replicas
+                              type: object
+                            tcpDisconnect:
+                              description: tcpDisconnect closes an exact TCP destination
+                                on the listed local client nodes.
+                              properties:
+                                address:
+                                  description: address is the exact old peer IP.
+                                  minLength: 1
+                                  type: string
+                                nodes:
+                                  description: nodes contains the expected local client
+                                    nodes, including nodes without an available agent.
+                                  items:
+                                    type: string
+                                  maxItems: 256
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
+                                port:
+                                  description: port is the old peer destination port.
+                                  format: int32
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                              required:
+                              - address
+                              - nodes
+                              - port
                               type: object
                             waitReady:
                               description: waitReady waits for a Deployment or StatefulSet
@@ -1918,13 +2225,22 @@ spec:
                           - name
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of http, job, scale, waitReady, or
-                              waitRemote must be set
+                          - message: exactly one action configuration must be set
                             rule: '(has(self.http) ? 1 : 0) + (has(self.job) ? 1 :
                               0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady)
-                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1'
+                              ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect)
+                              ? 1 : 0) == 1'
+                          - message: a required or tcpDisconnect action cannot ignore
+                              failure
+                            rule: '!has(self.ignoreFailure) || !self.ignoreFailure
+                              || (!has(self.tcpDisconnect) && (!has(self.required)
+                              || !self.required))'
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: required and tcpDisconnect actions belong in preActions
+                      rule: '!has(self.postActions) || self.postActions.all(a, !has(a.tcpDisconnect)
+                        && (!has(a.required) || !a.required))'
                   primaryModeAddress:
                     description: primaryModeAddress is the address the local Service
                       gets set to in primary mode.
@@ -2246,6 +2562,10 @@ spec:
                       - status
                       type: object
                     type: array
+                  requiredPreActionsDigest:
+                    description: requiredPreActionsDigest pins pre-actions when they
+                      contain a required action.
+                    type: string
                   startedAt:
                     description: startedAt is when the transition began.
                     format: date-time

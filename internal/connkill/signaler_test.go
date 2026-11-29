@@ -3,8 +3,10 @@ package connkill
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -677,5 +679,47 @@ func TestCleanupSignals_RemovesOnlyTargetFailoverServiceEntries(t *testing.T) {
 	}
 	if _, ok := updated.Data[ackKey("node-1", "default", "fs-b")]; !ok {
 		t.Fatalf("expected fs-b ack key to remain")
+	}
+}
+
+func TestScopedDisconnectKeepsMissingNodesAndUsesSeparateSignal(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(newScheme()).Build()
+	signaler := &Signaler{Client: c, Namespace: "test-ns"}
+	peer := netip.MustParseAddrPort("192.0.2.5:5432")
+	nodes := []string{"client-node"}
+	deadline := time.Now().Add(time.Minute)
+	for range 2 {
+		if err := signaler.SignalDisconnect(ctx, peer, "operation-a", "db", "writer", nodes, deadline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cm := &corev1.ConfigMap{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "test-ns", Name: ConfigMapName}, cm); err != nil {
+		t.Fatal(err)
+	}
+	var signal KillSignal
+	data := cm.Data[safeKey("cut", nodes[0], "db", "writer")]
+	if err := json.Unmarshal([]byte(data), &signal); err != nil {
+		t.Fatal(err)
+	}
+	if len(cm.Data) != 1 || signal.Port != 5432 || signal.Seq != 1 {
+		t.Fatalf("unexpected scoped signal %v", signal)
+	}
+	acks, err := signaler.CheckDisconnectAcks(ctx, "operation-a", nodes, "db", "writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acks.AllAcked || len(acks.PendingNodes) != 1 {
+		t.Fatalf("missing agent did not block disconnect: %+v", acks)
+	}
+	if err := signaler.CleanupSignals(ctx, "db", "writer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "test-ns", Name: ConfigMapName}, cm); err != nil {
+		t.Fatal(err)
+	}
+	if len(cm.Data) != 0 {
+		t.Fatalf("scoped signals not cleaned up: %v", cm.Data)
 	}
 }

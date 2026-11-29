@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -30,12 +32,14 @@ const (
 
 // KillSignal is the data structure written to the ConfigMap for each node.
 type KillSignal struct {
-	IP          string `json:"ip"`
-	Seq         int64  `json:"seq"`
-	Token       string `json:"token,omitempty"`
-	Node        string `json:"node,omitempty"`
-	FSNamespace string `json:"fsNamespace,omitempty"`
-	FSName      string `json:"fsName,omitempty"`
+	IP          string       `json:"ip"`
+	Port        uint16       `json:"port,omitempty"`
+	ExpiresAt   *metav1.Time `json:"expiresAt,omitempty"`
+	Seq         int64        `json:"seq"`
+	Token       string       `json:"token,omitempty"`
+	Node        string       `json:"node,omitempty"`
+	FSNamespace string       `json:"fsNamespace,omitempty"`
+	FSName      string       `json:"fsName,omitempty"`
 }
 
 // KillAck is the acknowledgment structure written back by the agent.
@@ -129,10 +133,29 @@ func (s *Signaler) SignalKill(ctx context.Context, destIP string, killToken stri
 		return nil, nil
 	}
 
+	return nodeNames, s.signal(ctx, KillSignal{IP: destIP, Token: killToken, FSNamespace: fsNamespace, FSName: fsName}, nodeNames, "kill")
+}
+
+// SignalDisconnect sends a port-scoped request only to the inventoried nodes.
+// A distinct key prefix prevents older agents from consuming it as an IP-only kill.
+func (s *Signaler) SignalDisconnect(ctx context.Context, peer netip.AddrPort, token, namespace, name string, nodes []string, deadline time.Time) error {
+	if !peer.IsValid() || peer.Port() == 0 || peer.Addr().Zone() != "" || peer.Addr().IsUnspecified() || peer.Addr().IsMulticast() {
+		return fmt.Errorf("invalid TCP disconnect peer %q", peer)
+	}
+	if len(nodes) == 0 || token == "" || !time.Now().Before(deadline) {
+		return fmt.Errorf("disconnect requires expected client nodes, an operation token, and a future deadline")
+	}
+	expiresAt := metav1.NewTime(deadline)
+	return s.signal(ctx, KillSignal{
+		IP: peer.Addr().Unmap().String(), Port: peer.Port(), ExpiresAt: &expiresAt, Token: token, FSNamespace: namespace, FSName: name,
+	}, nodes, "cut")
+}
+
+func (s *Signaler) signal(ctx context.Context, signal KillSignal, nodeNames []string, prefix string) error {
 	isRetryable := func(err error) bool {
 		return errors.IsConflict(err) || errors.IsAlreadyExists(err)
 	}
-	err = retry.OnError(retry.DefaultRetry, isRetryable, func() error {
+	return retry.OnError(retry.DefaultRetry, isRetryable, func() error {
 		cm := &corev1.ConfigMap{}
 		err := s.Client.Get(ctx, types.NamespacedName{
 			Name:      ConfigMapName,
@@ -147,7 +170,7 @@ func (s *Signaler) SignalKill(ctx context.Context, destIP string, killToken stri
 				},
 				Data: make(map[string]string),
 			}
-			s.populateKillSignals(cm, nodeNames, destIP, killToken, fsNamespace, fsName)
+			populateKillSignals(cm, signal, nodeNames, prefix)
 			return s.Client.Create(ctx, cm)
 		}
 		if err != nil {
@@ -157,20 +180,22 @@ func (s *Signaler) SignalKill(ctx context.Context, destIP string, killToken stri
 		if cm.Data == nil {
 			cm.Data = make(map[string]string)
 		}
-		s.populateKillSignals(cm, nodeNames, destIP, killToken, fsNamespace, fsName)
+		populateKillSignals(cm, signal, nodeNames, prefix)
 		return s.Client.Update(ctx, cm)
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	signalLog.Info("Signaled connection kill", "ip", destIP, "token", killToken, "nodes", strconv.Itoa(len(nodeNames)))
-	return nodeNames, nil
 }
 
 // CheckAcks reads the ConfigMap and returns the acknowledgment status for the given
 // kill token and expected node set, scoped to the identified FailoverService.
 func (s *Signaler) CheckAcks(ctx context.Context, killToken string, expectedNodes []string, fsNamespace, fsName string) (*AckStatus, error) {
+	return s.checkAcks(ctx, killToken, expectedNodes, fsNamespace, fsName, "ack")
+}
+
+func (s *Signaler) CheckDisconnectAcks(ctx context.Context, token string, nodes []string, namespace, name string) (*AckStatus, error) {
+	return s.checkAcks(ctx, token, nodes, namespace, name, "done")
+}
+
+func (s *Signaler) checkAcks(ctx context.Context, killToken string, expectedNodes []string, fsNamespace, fsName, prefix string) (*AckStatus, error) {
 	if len(expectedNodes) == 0 {
 		return &AckStatus{AllAcked: true}, nil
 	}
@@ -189,7 +214,7 @@ func (s *Signaler) CheckAcks(ctx context.Context, killToken string, expectedNode
 
 	status := &AckStatus{}
 	for _, nodeName := range expectedNodes {
-		ak := ackKey(nodeName, fsNamespace, fsName)
+		ak := safeKey(prefix, nodeName, fsNamespace, fsName)
 		ackData, ok := cm.Data[ak]
 		if !ok {
 			status.PendingNodes = append(status.PendingNodes, nodeName)
@@ -250,7 +275,12 @@ func (s *Signaler) CleanupSignals(ctx context.Context, fsNamespace, fsName strin
 					// ACK key shares the same suffix by design.
 					toDelete["ack_"+strings.TrimPrefix(key, "kill_")] = struct{}{}
 				}
-			case strings.HasPrefix(key, "ack_"):
+			case strings.HasPrefix(key, "cut_"):
+				if signalMatchesFS(key, data, fsNamespace, fsName) {
+					toDelete[key] = struct{}{}
+					toDelete["done_"+strings.TrimPrefix(key, "cut_")] = struct{}{}
+				}
+			case strings.HasPrefix(key, "ack_"), strings.HasPrefix(key, "done_"):
 				if ackMatchesFS(key, data, fsNamespace, fsName) {
 					toDelete[key] = struct{}{}
 				}
@@ -267,25 +297,23 @@ func (s *Signaler) CleanupSignals(ctx context.Context, fsNamespace, fsName strin
 	})
 }
 
-func (s *Signaler) populateKillSignals(cm *corev1.ConfigMap, nodeNames []string, destIP string, killToken string, fsNamespace, fsName string) {
-	for _, nodeName := range nodeNames {
-		key := killKey(nodeName, fsNamespace, fsName)
-		seq := int64(1)
-		if existing, ok := cm.Data[key]; ok {
-			var signal KillSignal
-			if err := json.Unmarshal([]byte(existing), &signal); err == nil {
-				seq = signal.Seq + 1
+func populateKillSignals(cm *corev1.ConfigMap, request KillSignal, nodes []string, prefix string) {
+	for _, node := range nodes {
+		key := safeKey(prefix, node, request.FSNamespace, request.FSName)
+		signal := request
+		signal.Node = node
+		signal.Seq = 1
+		if data, ok := cm.Data[key]; ok {
+			var previous KillSignal
+			if json.Unmarshal([]byte(data), &previous) == nil {
+				// The same controller operation may requeue before receiving an ACK.
+				if prefix == "cut" && previous.Token == signal.Token {
+					continue
+				}
+				signal.Seq = previous.Seq + 1
 			}
 		}
-		signalData := KillSignal{
-			IP:          destIP,
-			Seq:         seq,
-			Token:       killToken,
-			Node:        nodeName,
-			FSNamespace: fsNamespace,
-			FSName:      fsName,
-		}
-		data, _ := json.Marshal(signalData)
+		data, _ := json.Marshal(signal)
 		cm.Data[key] = string(data)
 	}
 }

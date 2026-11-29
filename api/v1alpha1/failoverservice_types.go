@@ -12,8 +12,9 @@ import (
 )
 
 // FailoverAction defines a single action to execute during a transition.
-// Exactly one of http, job, scale, waitReady, or waitRemote must be set.
-// +kubebuilder:validation:XValidation:rule="(has(self.http) ? 1 : 0) + (has(self.job) ? 1 : 0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady) ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) == 1",message="exactly one of http, job, scale, waitReady, or waitRemote must be set"
+// Exactly one action configuration must be set.
+// +kubebuilder:validation:XValidation:rule="(has(self.http) ? 1 : 0) + (has(self.job) ? 1 : 0) + (has(self.scale) ? 1 : 0) + (has(self.waitReady) ? 1 : 0) + (has(self.waitRemote) ? 1 : 0) + (has(self.tcpDisconnect) ? 1 : 0) == 1",message="exactly one action configuration must be set"
+// +kubebuilder:validation:XValidation:rule="!has(self.ignoreFailure) || !self.ignoreFailure || (!has(self.tcpDisconnect) && (!has(self.required) || !self.required))",message="a required or tcpDisconnect action cannot ignore failure"
 type FailoverAction struct {
 	// name is a human-readable identifier for this action.
 	// +required
@@ -40,6 +41,14 @@ type FailoverAction struct {
 	// +optional
 	WaitRemote *WaitRemoteAction `json:"waitRemote,omitempty"`
 
+	// tcpDisconnect closes an exact TCP destination on the listed local client nodes.
+	// +optional
+	TCPDisconnect *TCPDisconnectAction `json:"tcpDisconnect,omitempty"`
+
+	// required prevents manual skips and pins the pre-action configuration for the transition.
+	// +optional
+	Required bool `json:"required,omitempty"`
+
 	// ignoreFailure allows the pipeline to continue even if this action fails.
 	// +optional
 	IgnoreFailure bool `json:"ignoreFailure,omitempty"`
@@ -55,6 +64,24 @@ type FailoverAction struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=300
 	RetryIntervalSeconds *int64 `json:"retryIntervalSeconds,omitempty"`
+}
+
+// TCPDisconnectAction closes an inventoried, kernel-visible TCP peer.
+type TCPDisconnectAction struct {
+	// address is the exact old peer IP.
+	// +kubebuilder:validation:MinLength=1
+	Address string `json:"address"`
+
+	// port is the old peer destination port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port"`
+
+	// nodes contains the expected local client nodes, including nodes without an available agent.
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	Nodes []string `json:"nodes"`
 }
 
 // HTTPAction defines an HTTP request to execute.
@@ -198,12 +225,14 @@ type EnvVar struct {
 // TransitionActions defines pre/post actions for a specific transition event.
 // Action names should be unique across preActions and postActions when they are
 // referenced by waitRemote.actionName.
+// +kubebuilder:validation:XValidation:rule="!has(self.postActions) || self.postActions.all(a, !has(a.tcpDisconnect) && (!has(a.required) || !a.required))",message="required and tcpDisconnect actions belong in preActions"
 type TransitionActions struct {
 	// preActions are executed before the Service update.
 	// +optional
 	PreActions []FailoverAction `json:"preActions,omitempty"`
 
 	// postActions are executed after connection flushing.
+	// +kubebuilder:validation:MaxItems=64
 	// +optional
 	PostActions []FailoverAction `json:"postActions,omitempty"`
 }
@@ -340,6 +369,10 @@ type TransitionStatus struct {
 	// preActionResults tracks the status of each pre-action.
 	// +optional
 	PreActionResults []ActionResult `json:"preActionResults,omitempty"`
+
+	// requiredPreActionsDigest pins pre-actions when they contain a required action.
+	// +optional
+	RequiredPreActionsDigest string `json:"requiredPreActionsDigest,omitempty"`
 
 	// postActionResults tracks the status of each post-action.
 	// +optional

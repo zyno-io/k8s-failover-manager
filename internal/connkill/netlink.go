@@ -73,6 +73,11 @@ type inetDiagMsg struct {
 // DestroySocketsByDestIP destroys all TCP connections to the given destination IP.
 // Returns the number of connections destroyed and the number of per-socket destroy errors.
 func DestroySocketsByDestIP(destIP net.IP) (destroyed, errCount int, err error) {
+	return destroySocketsByDestination(destIP, 0)
+}
+
+// A zero port is reserved for the legacy IP-only signal.
+func destroySocketsByDestination(destIP net.IP, destPort uint16) (destroyed, errCount int, err error) {
 	family := uint8(unix.AF_INET)
 	if destIP.To4() == nil {
 		family = uint8(unix.AF_INET6)
@@ -95,7 +100,7 @@ func DestroySocketsByDestIP(destIP net.IP) (destroyed, errCount int, err error) 
 	// because destroy ACK reads would consume dump messages (and vice versa).
 	var targets []inetDiagSockID
 	if err := forEachTCPSocket(fd, family, func(msg *inetDiagMsg) bool {
-		if matchesDest(*msg, destIP, family) {
+		if matchesDestination(*msg, destIP, family, destPort) {
 			targets = append(targets, msg.ID)
 		}
 		return true
@@ -194,6 +199,10 @@ func forEachTCPSocket(fd int, family uint8, fn func(*inetDiagMsg) bool) error {
 	}
 
 	return nil
+}
+
+func matchesDestination(msg inetDiagMsg, destIP net.IP, family uint8, port uint16) bool {
+	return matchesDest(msg, destIP, family) && (port == 0 || binary.BigEndian.Uint16(msg.ID.DPort[:]) == port)
 }
 
 func matchesDest(msg inetDiagMsg, destIP net.IP, family uint8) bool {

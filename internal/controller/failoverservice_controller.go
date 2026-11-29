@@ -11,8 +11,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"time"
 
@@ -274,6 +276,16 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 
 	// Initialize pre-action results
 	if hooks != nil {
+		for _, step := range hooks.PreActions {
+			if step.Required || step.TCPDisconnect != nil {
+				digest, err := digestActions(hooks.PreActions)
+				if err != nil {
+					return ctrl.Result{}, err
+				}
+				transition.RequiredPreActionsDigest = digest
+				break
+			}
+		}
 		transition.PreActionResults = makeActionResults(hooks.PreActions)
 		transition.PostActionResults = makeActionResults(hooks.PostActions)
 	}
@@ -318,6 +330,11 @@ func (r *FailoverServiceReconciler) executeActionPhase(ctx context.Context, fs *
 	transition := fs.Status.Transition
 
 	hooks := r.getTransitionHooks(fs, transition.TargetDirection)
+	if isPrePhase && transition.RequiredPreActionsDigest != "" {
+		if err := verifyRequiredPreActions(transition, hooks); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	var actions []failoverv1alpha1.FailoverAction
 	var results []failoverv1alpha1.ActionResult
 	if isPrePhase {
@@ -405,7 +422,7 @@ func (r *FailoverServiceReconciler) handleActionState(
 
 	// Check if previously failed
 	if result.Status == failoverv1alpha1.ActionStatusFailed {
-		if currentAction.IgnoreFailure {
+		if currentAction.IgnoreFailure && !currentAction.Required && currentAction.TCPDisconnect == nil {
 			result.Status = failoverv1alpha1.ActionStatusSkipped
 			now := metav1.Now()
 			result.CompletedAt = &now
@@ -545,7 +562,13 @@ func (r *FailoverServiceReconciler) runAction(
 		actionCtx = action.ContextWithTransitionStartedAt(actionCtx, transition.StartedAt.Time)
 	}
 	actionCtx = action.ContextWithTransitionDirection(actionCtx, transition.TargetDirection)
-	execResult, err := r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
+	var execResult *action.Result
+	var err error
+	if currentAction.TCPDisconnect != nil {
+		execResult, err = r.executeTCPDisconnect(actionCtx, fs, currentAction.TCPDisconnect, result, transition)
+	} else {
+		execResult, err = r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
+	}
 	if err != nil {
 		result.RetryCount++
 		maxRetries := r.actionMaxRetries(currentAction)
@@ -612,9 +635,83 @@ func (r *FailoverServiceReconciler) runAction(
 	return ctrl.Result{Requeue: true}, nil
 }
 
+// digestActions detects live pre-action edits without publishing the action inputs in status.
+func digestActions(actions []failoverv1alpha1.FailoverAction) (string, error) {
+	data, err := json.Marshal(actions)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func verifyRequiredPreActions(transition *failoverv1alpha1.TransitionStatus, hooks *failoverv1alpha1.TransitionActions) error {
+	if hooks == nil || len(hooks.PreActions) != len(transition.PreActionResults) {
+		return fmt.Errorf("required transition pre-actions changed after the transition started")
+	}
+	digest, err := digestActions(hooks.PreActions)
+	if err != nil {
+		return err
+	}
+	if digest != transition.RequiredPreActionsDigest {
+		return fmt.Errorf("required transition pre-actions changed after the transition started")
+	}
+	return nil
+}
+
+func (r *FailoverServiceReconciler) executeTCPDisconnect(
+	ctx context.Context,
+	fs *failoverv1alpha1.FailoverService,
+	disconnect *failoverv1alpha1.TCPDisconnectAction,
+	result *failoverv1alpha1.ActionResult,
+	transition *failoverv1alpha1.TransitionStatus,
+) (*action.Result, error) {
+	address, err := netip.ParseAddr(disconnect.Address)
+	if err != nil || disconnect.Port < 1 || disconnect.Port > 65535 || len(disconnect.Nodes) == 0 {
+		return &action.Result{Completed: true, Message: "TCP disconnect requires a literal destination IP, a valid port and client nodes"}, nil
+	}
+	if r.ConnSignaler == nil || result.StartedAt == nil {
+		return &action.Result{Completed: true, Message: "TCP disconnect signaler or action start missing"}, nil
+	}
+
+	deadline := result.StartedAt.Add(connKillTimeout)
+	if !time.Now().Before(deadline) {
+		return &action.Result{Completed: true, Message: "TCP disconnect timed out waiting for all client nodes"}, nil
+	}
+	peer := netip.AddrPortFrom(address, uint16(disconnect.Port))
+	token := fmt.Sprintf("%s-%s-%d", fs.UID, transition.TransitionID, transition.CurrentActionIndex)
+	acks, err := r.ConnSignaler.CheckDisconnectAcks(ctx, token, disconnect.Nodes, fs.Namespace, fs.Name)
+	if err != nil {
+		return nil, err
+	}
+	if len(acks.ErrorNodes) > 0 {
+		return &action.Result{Completed: true, Message: fmt.Sprintf("TCP disconnect errors on nodes %v", acks.ErrorNodes)}, nil
+	}
+	if acks.AllAcked {
+		return &action.Result{Completed: true, Succeeded: true, Message: fmt.Sprintf("TCP disconnect for %s acknowledged by %v", peer, acks.AckedNodes)}, nil
+	}
+	if err := r.ConnSignaler.SignalDisconnect(ctx, peer, token, fs.Namespace, fs.Name, acks.PendingNodes, deadline); err != nil {
+		return nil, err
+	}
+	return &action.Result{Message: fmt.Sprintf("waiting for TCP disconnect for %s on %v", peer, acks.PendingNodes)}, nil
+}
+
 // reconcileUpdatingResources updates the Service and advances to flushing.
 func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+
+	if fs.Status.Transition.RequiredPreActionsDigest != "" {
+		hooks := r.getTransitionHooks(fs, fs.Status.Transition.TargetDirection)
+		if err := verifyRequiredPreActions(fs.Status.Transition, hooks); err != nil {
+			return ctrl.Result{}, err
+		}
+		for i, result := range fs.Status.Transition.PreActionResults {
+			step := hooks.PreActions[i]
+			if (step.Required || step.TCPDisconnect != nil) && result.Status != failoverv1alpha1.ActionStatusSucceeded {
+				return ctrl.Result{}, fmt.Errorf("required transition pre-action %q has status %q", result.Name, result.Status)
+			}
+		}
+	}
 
 	// Use the snapshotted target address, not the live spec, to prevent
 	// mid-transition spec edits from changing the in-flight destination.
@@ -654,7 +751,7 @@ func (r *FailoverServiceReconciler) reconcileFlushingConnections(ctx context.Con
 	transition := fs.Status.Transition
 
 	connKillApplied := false
-	if r.ConnSignaler != nil {
+	if r.ConnSignaler != nil && transition.RequiredPreActionsDigest == "" {
 		oldAddress := r.getOldTargetAddress(fs)
 		if oldAddress != "" && net.ParseIP(oldAddress) != nil {
 			// Step 1: Send signal if not yet sent
@@ -1048,6 +1145,10 @@ func (r *FailoverServiceReconciler) handleForceAdvance(ctx context.Context, fs *
 	}
 
 	log := logf.FromContext(ctx)
+	if fs.Status.Transition.RequiredPreActionsDigest != "" {
+		log.Info("Force-advance denied for transition with required pre-actions")
+		return false
+	}
 	log.Info("Force-advance triggered", "phase", fs.Status.Transition.Phase)
 
 	// Update FailoverEvent for force-advance
@@ -1323,6 +1424,8 @@ func (r *FailoverServiceReconciler) actionType(a *failoverv1alpha1.FailoverActio
 		return "waitReady"
 	case a.WaitRemote != nil:
 		return "waitRemote"
+	case a.TCPDisconnect != nil:
+		return "tcpDisconnect"
 	default:
 		return "unknown"
 	}
