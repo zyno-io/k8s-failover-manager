@@ -87,7 +87,10 @@ class DatabaseHandoffTests(unittest.TestCase):
         primary = {"metadata": {"name": "mysql-pri"}}
         replica = {"metadata": {"name": "mysql-fo"}}
 
-        def state(site, _member):
+        def state(site, _member, *, require_super_readonly=False):
+            if require_super_readonly:
+                self.assertIs(site, source)
+                self.assertTrue(source.publish_role.called)
             writable = site is standby and standby.publish_role.called
             return not writable, "server:1-5"
 
