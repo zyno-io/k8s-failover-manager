@@ -25,15 +25,14 @@ var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type target struct {
 	ReservationID string      `json:"reservationID,omitempty"`
-	InstanceID    string      `json:"instanceID"`
 	Region        string      `json:"region"`
 	Prefix        string      `json:"prefix,omitempty"`
 	Allocation    *allocation `json:"allocation,omitempty"`
 }
 
 func (t target) validate() error {
-	if !uuid.MatchString(t.InstanceID) || t.Region == "" {
-		return errors.New("a region and a Vultr instance UUID are required")
+	if t.Region == "" {
+		return errors.New("a region is required")
 	}
 	if t.Allocation != nil {
 		if t.ReservationID != "" || t.Prefix != "" {
@@ -94,61 +93,34 @@ func (a api) request(ctx context.Context, method, path string, body []byte, outp
 	return nil
 }
 
-func (a api) observe(ctx context.Context, t target) (bool, error) {
+func (a api) verifyReservation(ctx context.Context, t target) error {
 	var result struct {
 		ReservedIP reservation `json:"reserved_ip"`
 	}
 	if err := a.request(ctx, http.MethodGet, "/reserved-ips/"+t.ReservationID, nil, &result); err != nil {
-		return false, err
+		return err
 	}
 	r := result.ReservedIP
-	if t.Allocation != nil && r.Label != t.Allocation.Label {
-		return false, errors.New("the reservation label differs from the declaration")
-	}
-	address, err := netip.ParseAddr(r.Subnet)
-	if err != nil {
-		return false, errors.New("invalid reserved IP subnet in Vultr response")
-	}
-	prefix := netip.PrefixFrom(address, r.SubnetSize)
+	prefix := r.prefix()
 	expected, _ := netip.ParsePrefix(t.Prefix)
 	family := "v4"
 	if prefix.Addr().Is6() {
 		family = "v6"
 	}
 	if r.ID != t.ReservationID || r.Region != t.Region || prefix != expected || r.IPType != family {
-		return false, errors.New("reservation ID, region, or prefix differs from the declaration")
+		return errors.New("reservation ID, region, family, or prefix differs from the declaration")
 	}
-	switch r.InstanceID {
-	case t.InstanceID:
-		return true, nil
-	case "":
-		return false, nil
-	default:
-		return false, errors.New("the reserved IP is attached to a different instance")
+	if t.Allocation != nil && r.Label != t.Allocation.Label {
+		return errors.New("the reservation label differs from the declaration")
 	}
-}
-
-func (a api) verifyInstance(ctx context.Context, t target) error {
-	var result struct {
-		Instance struct {
-			ID     string `json:"id"`
-			Region string `json:"region"`
-		} `json:"instance"`
-	}
-	if err := a.request(ctx, http.MethodGet, "/instances/"+t.InstanceID, nil, &result); err != nil {
-		return err
-	}
-	if result.Instance.ID != t.InstanceID || result.Instance.Region != t.Region {
-		return errors.New("the target instance ID or region does not match the declaration")
+	if r.InstanceID != "" {
+		return errors.New("the reservation has a Vultr instance attachment")
 	}
 	return nil
 }
 
-func (a api) reconcile(ctx context.Context, t target, attach bool, claim allocationClaim) (target, error) {
+func (a api) reconcile(ctx context.Context, t target, claim allocationClaim) (target, error) {
 	if err := t.validate(); err != nil {
-		return target{}, err
-	}
-	if err := a.verifyInstance(ctx, t); err != nil {
 		return target{}, err
 	}
 	if t.Allocation != nil {
@@ -159,52 +131,17 @@ func (a api) reconcile(ctx context.Context, t target, attach bool, claim allocat
 		t.ReservationID = r.ID
 		t.Prefix = r.prefix().String()
 	}
-	if err := a.ensureAttachment(ctx, t, attach); err != nil {
+	if err := a.verifyReservation(ctx, t); err != nil {
 		return target{}, err
 	}
 	t.Allocation = nil
 	return t, nil
 }
 
-func (a api) ensureAttachment(ctx context.Context, t target, attach bool) error {
-	ready, err := a.observe(ctx, t)
-	if err != nil || ready {
-		return err
-	}
-	if !attach {
-		return errors.New("the declared reserved IP is unattached")
-	}
-
-	body, err := json.Marshal(map[string]string{"instance_id": t.InstanceID})
-	if err != nil {
-		return err
-	}
-	// The POST may have taken effect even if the request failed. Observe before
-	// claiming success or returning an unresolved outcome. This run sends one POST.
-	attachErr := a.request(ctx, http.MethodPost, "/reserved-ips/"+t.ReservationID+"/attach", body, nil)
-	ticker := time.NewTicker(a.interval)
-	defer ticker.Stop()
-	for {
-		ready, err := a.observe(ctx, t)
-		if err != nil {
-			return errors.Join(attachErr, err)
-		}
-		if ready {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(attachErr, errors.New("reserved IP attachment was not verified"), ctx.Err())
-		case <-ticker.C:
-		}
-	}
-}
-
 func run(ctx context.Context, args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("vultr-reserved-ip", flag.ContinueOnError)
-	configPath := flags.String("config", "", "JSON reservation and instance declaration")
+	configPath := flags.String("config", "", "JSON reservation declaration")
 	tokenPath := flags.String("token-file", "/run/vultr/token", "file with the Vultr API token")
-	attach := flags.Bool("attach", false, "attach the declared reserved IP if it is unattached")
 	allocate := flags.Bool("allocate", false, "allow one new allocation under an in-cluster claim")
 	ipv4 := flags.Bool("ipv4", false, "use IPv4 for API connections")
 	if err := flags.Parse(args); err != nil {
@@ -229,8 +166,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	}
 	var claim allocationClaim
 	if *allocate {
-		if !*attach || t.Allocation == nil {
-			return errors.New("-allocate requires -attach and an allocation declaration")
+		if t.Allocation == nil {
+			return errors.New("-allocate requires an allocation declaration")
 		}
 		claim = claimInCluster
 	}
@@ -248,11 +185,11 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		url: vultrAPI, token: strings.TrimSpace(string(token)), interval: time.Second,
 		client: providerClient(*ipv4),
 	}
-	attached, err := a.reconcile(ctx, t, *attach, claim)
+	reserved, err := a.reconcile(ctx, t, claim)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(output).Encode(attached)
+	return json.NewEncoder(output).Encode(reserved)
 }
 
 func providerClient(ipv4 bool) *http.Client {

@@ -80,7 +80,7 @@ contain privileged service accounts or Secrets.
 
 Build the adapter with `docker build -f Dockerfile.vultr-reserved-ip .` and
 reference its published image digest. Create a ConfigMap containing
-`reservation.json` with `reservationID`, `instanceID`, `region`, and the exact
+`reservation.json` with `reservationID`, `region`, and the exact
 `prefix` (for example, a reserved IPv4 address with `/32`). Provision
 `vultr-credentials` through the normal Secret delivery path.
 
@@ -108,11 +108,8 @@ reference its published image digest. Create a ConfigMap containing
               path: token
 ```
 
-Verification is read-only by default. Add `-attach` for a reservation the
-operation is authorized to attach. The adapter checks the reservation, target
-instance, region, and current owner before writing. It verifies the resulting
-attachment even when the POST reports a failure. A conflicting attachment
-blocks the transition.
+Verification is read-only by default. Use it to confirm the provider ID, region,
+address family, and exact prefix of an existing unattached reservation.
 
 To allocate at activation, use a stable, account-unique label for each
 service address. Replace `reservationID` and `prefix` in the mounted JSON with
@@ -120,32 +117,25 @@ an allocation object.
 
 ```json
 {
-  "instanceID": "<router-instance-uuid>",
   "region": "atl",
   "allocation": {"label": "s24-vatl-example-v4", "ip_type": "v4"}
 }
 ```
 
-The adapter looks for that label across the account's reservation inventory.
-It reuses a unique matching reservation in the declared region and address
-family, and stops on conflicting matches. Verification and `-attach` alone
-require an existing reservation. For on-demand creation, add both `-allocate`
-and `-attach`, set `automountServiceAccountToken: true`, and select a dedicated
-service account with a namespace Role granting only `create` on ConfigMaps.
-Run all attempts for the label from the same cluster and dedicated namespace.
-The adapter uses a ConfigMap keyed by the label to authorize a single create
-request. The ConfigMap persists across Jobs and failover runs. If creation
-has an ambiguous outcome and inventory stays empty, the action stops. Confirm
-the result with Vultr before clearing the ConfigMap to authorize a fresh attempt.
-Use a new label for an intentionally new address lifecycle, or clear the old
-claim after confirming the old reservation was released and no Job can still
-use it.
+The adapter reuses a unique matching reservation in the declared region and
+address family. To create a missing reservation, add `-allocate`, set
+`automountServiceAccountToken: true`, and select a dedicated service account
+with a namespace Role granting only `create` on ConfigMaps. Run all attempts
+for a label from the same cluster and dedicated namespace. The ConfigMap
+authorizes one create request and persists independently of the Job. If the
+result is ambiguous and inventory stays empty, confirm the outcome with
+Vultr before clearing the claim.
 
-Either declaration returns JSON with the verified `reservationID`, `instanceID`,
-`region`, and `prefix` on stdout. Use the returned address for router and workload
-bindings. Verify guest delivery and an external probe before publishing traffic.
-The adapter performs allocation and attachment. Publishing bindings or DNS
-requires a separate action.
+Successful verification returns the `reservationID`, `region`, and `prefix`.
+The adapter rejects reservations with an API instance attachment. A separate
+action should route the prefix to the ready service and announce it through
+Vultr BGP. Verify external delivery before publishing DNS. During teardown,
+withdraw and verify the route before releasing a temporary reservation.
 
 Add `-ipv4` to the Job arguments when its direct IPv4 egress address is on the
 Vultr API allowlist.
