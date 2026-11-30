@@ -54,6 +54,14 @@ class DatabaseHandoffTests(unittest.TestCase):
         primary.publish_role.assert_not_called()
         standby.publish_role.assert_not_called()
 
+    def test_percona_omits_false_channel_fields(self):
+        configured = [{"name": "s24_staging_src", "isSource": False,
+                       "configuration": {"ssl": True, "sslSkipVerify": False}}]
+        live = [{"name": "s24_staging_src", "configuration": {"ssl": True}}]
+        self.assertEqual(handoff.pxc_channel_shape(configured), handoff.pxc_channel_shape(live))
+        live[0]["configuration"]["sslSkipVerify"] = True
+        self.assertNotEqual(handoff.pxc_channel_shape(configured), handoff.pxc_channel_shape(live))
+
     def test_delegated_values_are_patched_with_object_preconditions(self):
         site = handoff.Site("fo", {})
         configmap = {"metadata": {"name": "cnpg-role", "uid": "uid-a", "resourceVersion": "18"}}

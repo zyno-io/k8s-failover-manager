@@ -272,8 +272,7 @@ def channels(site, obj, primary):
     matching = [item for item in channel_list if item["name"] == channel]
     require(len(matching) == 1, "missing or duplicate cross-site replication channel")
     index = channel_list.index(matching[0])
-    new = dict(matching[0], isSource=primary)
-    new.pop("sourcesList", None)
+    new = {"name": channel, "isSource": True}
     if not primary:
         replica = site.config["pxc"]["replicaChannel"]
         require(replica["name"] == channel and replica["isSource"] is False
@@ -282,6 +281,22 @@ def channels(site, obj, primary):
                 "reverse replication needs configured endpoints and verified TLS")
         new = replica
     return [new if i == index else value for i, value in enumerate(channel_list)]
+
+
+def pxc_channel_shape(channels):
+    """Account for false booleans omitted by the Percona API."""
+    result = []
+    for channel in channels:
+        current = dict(channel, isSource=channel.get("isSource", False))
+        if config := current.get("configuration"):
+            current["configuration"] = dict(config, sslSkipVerify=config.get("sslSkipVerify", False))
+        result.append(current)
+    return result
+
+
+def pxc_channels_match(site, intended):
+    live = site.owner("pxc")["spec"]["pxc"]["replicationChannels"]
+    return pxc_channel_shape(live) == pxc_channel_shape(intended)
 
 
 def pxc_drain(site, instances):
@@ -351,11 +366,11 @@ def pxc_handoff(source, standby):
 
     wait_for(all_caught_up, "standby missed the final source GTID set")
     standby.publish_role("pxc", incoming)
-    wait_for(lambda: standby.owner("pxc")["spec"]["pxc"]["replicationChannels"] == incoming
+    wait_for(lambda: pxc_channels_match(standby, incoming)
              and all(not pxc_state(standby, pod)[0] for pod in standby_members),
              "standby did not stop incoming replication and become writable")
     source.publish_role("pxc", reverse)
-    wait_for(lambda: source.owner("pxc")["spec"]["pxc"]["replicationChannels"] == reverse
+    wait_for(lambda: pxc_channels_match(source, reverse)
              and all(pxc_state(source, pod)[0] for pod in source_members),
              "former writer did not rejoin read-only")
     print("PXC switched after all source GTIDs were observed on all eligible target members")
