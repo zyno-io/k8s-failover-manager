@@ -54,9 +54,13 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 |-------|---------|-------------|
 | `image` | *required* | Container image |
 | `command` | — | Command array. If both `command` and `script` are set, `script` takes precedence. |
+| `args` | `[]` | Arguments for the image entrypoint or selected command |
 | `script` | — | Shell script (wrapped in `/bin/sh -c`). Takes precedence over `command`. |
-| `env` | `[]` | Environment variables |
+| `env` | `[]` | Kubernetes environment variables, including `valueFrom.secretKeyRef` |
+| `workingDir` | image default | Absolute working directory inside the container |
+| `fileMounts` | `[]` | Read-only Secret or ConfigMap file projections, keyed by absolute `mountPath` |
 | `serviceAccountName` | `""` | Service account for the Job's pod |
+| `automountServiceAccountToken` | account default | Set to `false` for jobs that do not use the Kubernetes API |
 | `activeDeadlineSeconds` | `300` | Maximum runtime before the Job is terminated |
 | `maxRetries` | `0` | Number of retries on failure (0–10) |
 
@@ -66,6 +70,51 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 - Job names include a `transitionID` (Unix nanosecond timestamp) to prevent collisions between transitions
 - Jobs are cleaned up (deleted with background propagation) after the transition completes
 - The Job gets an `OwnerReference` pointing to the `FailoverService` (pods are owned by the Job via the Kubernetes Job controller)
+
+Secret and ConfigMap references resolve in the Job's namespace. Set `items`
+to select keys and their relative file names. Keep literal credentials out of
+action definitions and restrict who can author Job actions in namespaces that
+contain privileged service accounts or Secrets.
+
+#### Vultr reserved IPs
+
+Build the adapter with `docker build -f Dockerfile.vultr-reserved-ip .` and
+reference its published image digest. Create a ConfigMap containing
+`reservation.json` with `reservationID`, `instanceID`, `region`, and the exact
+`prefix` (for example, a reserved IPv4 address with `/32`). Provision
+`vultr-credentials` through the normal Secret delivery path.
+
+```yaml
+- name: verify-reserved-ip
+  required: true
+  job:
+    image: <published-adapter-image-at-digest>
+    automountServiceAccountToken: false
+    workingDir: /inputs
+    args: [-config, reservation.json]
+    activeDeadlineSeconds: 60
+    fileMounts:
+      - mountPath: /inputs
+        configMap:
+          name: router-reservation
+          items:
+            - key: reservation.json
+              path: reservation.json
+      - mountPath: /run/vultr
+        secret:
+          secretName: vultr-credentials
+          items:
+            - key: token
+              path: token
+```
+
+Verification is read-only by default. Add `-attach` for a reservation the
+operation is authorized to attach. The adapter checks the reservation, target
+instance, region, and current owner before writing. It verifies the resulting
+attachment even when the POST reports a failure. A conflicting attachment
+blocks the transition. Reserve new addresses through the infrastructure
+inventory first, then reference their stable IDs. Verify guest delivery and an
+external probe separately before publishing traffic.
 
 ### Scale
 

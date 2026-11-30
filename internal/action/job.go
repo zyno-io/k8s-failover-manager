@@ -109,8 +109,42 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 	}
 
 	envVars := make([]corev1.EnvVar, len(spec.Env))
-	for i, e := range spec.Env {
-		envVars[i] = corev1.EnvVar{Name: e.Name, Value: e.Value}
+	for i, value := range spec.Env {
+		envVars[i] = corev1.EnvVar{Name: value.Name, Value: value.Value}
+		if value.ValueFrom == nil {
+			continue
+		}
+		source := &corev1.EnvVarSource{}
+		if ref := value.ValueFrom.SecretKeyRef; ref != nil {
+			source.SecretKeyRef = &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name}, Key: ref.Key,
+			}
+		}
+		if ref := value.ValueFrom.ConfigMapKeyRef; ref != nil {
+			source.ConfigMapKeyRef = &corev1.ConfigMapKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name}, Key: ref.Key,
+			}
+		}
+		envVars[i].ValueFrom = source
+	}
+
+	volumes := make([]corev1.Volume, 0, len(spec.FileMounts))
+	mounts := make([]corev1.VolumeMount, 0, len(spec.FileMounts))
+	for index, file := range spec.FileMounts {
+		name := fmt.Sprintf("inputs-%d", index)
+		volume := corev1.Volume{Name: name}
+		if data := file.Secret; data != nil {
+			volume.Secret = &corev1.SecretVolumeSource{SecretName: data.SecretName, Items: fileKeys(data.Items)}
+		}
+		if data := file.ConfigMap; data != nil {
+			volume.ConfigMap = &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: data.Name}, Items: fileKeys(data.Items),
+			}
+		}
+		volumes = append(volumes, volume)
+		mounts = append(mounts, corev1.VolumeMount{
+			Name: name, MountPath: file.MountPath, ReadOnly: true,
+		})
 	}
 
 	objectMeta := metav1.ObjectMeta{
@@ -132,14 +166,19 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 			BackoffLimit:          &backoffLimit,
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
-					RestartPolicy:      corev1.RestartPolicyNever,
-					ServiceAccountName: spec.ServiceAccountName,
+					RestartPolicy:                corev1.RestartPolicyNever,
+					ServiceAccountName:           spec.ServiceAccountName,
+					AutomountServiceAccountToken: spec.AutomountServiceAccountToken,
+					Volumes:                      volumes,
 					Containers: []corev1.Container{
 						{
-							Name:    "action",
-							Image:   spec.Image,
-							Command: command,
-							Env:     envVars,
+							Name:         "action",
+							Image:        spec.Image,
+							Command:      command,
+							Args:         spec.Args,
+							Env:          envVars,
+							WorkingDir:   spec.WorkingDir,
+							VolumeMounts: mounts,
 						},
 					},
 				},
@@ -148,6 +187,14 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 	}
 
 	return job
+}
+
+func fileKeys(keys []failoverv1alpha1.JobFileKey) []corev1.KeyToPath {
+	items := make([]corev1.KeyToPath, len(keys))
+	for i, key := range keys {
+		items[i] = corev1.KeyToPath{Key: key.Key, Path: key.Path}
+	}
+	return items
 }
 
 // Cleanup deletes the Job and its pods.

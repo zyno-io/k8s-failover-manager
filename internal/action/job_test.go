@@ -232,6 +232,64 @@ func TestJobExecutor_Cleanup(t *testing.T) {
 	}
 }
 
+func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
+	kube := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
+	executor := &JobExecutor{Client: kube}
+	automount := false
+	action := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{
+		Image:                        "example/image:version",
+		Command:                      []string{"/bin/tool"},
+		Args:                         []string{"--config", "target.json"},
+		WorkingDir:                   "/inputs/config",
+		AutomountServiceAccountToken: &automount,
+		Env: []failoverv1alpha1.EnvVar{
+			{Name: "MODE", Value: "verify"},
+			{Name: "TOKEN", ValueFrom: &failoverv1alpha1.JobEnvValueRef{
+				SecretKeyRef: &failoverv1alpha1.JobKeyRef{Name: "credential", Key: "token"},
+			}},
+		},
+		FileMounts: []failoverv1alpha1.JobFileMount{
+			{MountPath: "/inputs/config", ConfigMap: &failoverv1alpha1.JobConfigMapFiles{
+				Name:  "target",
+				Items: []failoverv1alpha1.JobFileKey{{Key: "target", Path: "target.json"}},
+			}},
+			{MountPath: "/inputs/credential", Secret: &failoverv1alpha1.JobSecretFiles{
+				SecretName: "credential",
+			}},
+		},
+	}}
+
+	ctx := t.Context()
+	if _, err := executor.Execute(ctx, action, "operator", "transition", 1); err != nil {
+		t.Fatal(err)
+	}
+	var job batchv1.Job
+	if err := kube.Get(ctx, types.NamespacedName{Namespace: "operator", Name: "transition-action-1"}, &job); err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	container := pod.Containers[0]
+	if container.WorkingDir != "/inputs/config" || container.Args[1] != "target.json" ||
+		pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+		t.Fatal("Job did not receive the requested execution settings")
+	}
+	if container.Env[0].Value != "verify" || container.Env[1].Value != "" ||
+		container.Env[1].ValueFrom.SecretKeyRef.Name != "credential" ||
+		container.Env[1].ValueFrom.SecretKeyRef.Key != "token" {
+		t.Fatal("Job did not preserve literal values and Secret references")
+	}
+	if len(pod.Volumes) != 2 || len(container.VolumeMounts) != 2 ||
+		pod.Volumes[0].ConfigMap.Items[0].Path != "target.json" ||
+		pod.Volumes[1].Secret.SecretName != "credential" {
+		t.Fatal("Job did not project the requested files")
+	}
+	for i, mount := range container.VolumeMounts {
+		if !mount.ReadOnly || mount.Name != pod.Volumes[i].Name {
+			t.Fatal("Job did not mount the file input read-only")
+		}
+	}
+}
+
 func TestJobExecutor_Cleanup_NotFound(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
 	executor := &JobExecutor{Client: c}
