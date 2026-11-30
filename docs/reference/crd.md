@@ -72,6 +72,7 @@ Exactly one of `http`, `job`, `scale`, or `waitReady` must be set.
 | `env` | `[]EnvVar` | No | `[]` | Environment variables. Each entry has `name` and `value` fields (simplified type, not the full Kubernetes `EnvVar`). |
 | `serviceAccountName` | `string` | No | `""` | Service account for the Job's pod. |
 | `args` | `[]string` | No | — | Container command arguments. |
+| `runAsUser` | `integer` | No | image default | Positive UID. Applies Restricted Pod Security settings. |
 | `workingDir` | `string` | No | image default | Absolute working directory. |
 | `fileMounts` | `[]JobFileMount` | No | — | Read-only file projections. Each entry has a unique absolute mount path and exactly one Kubernetes Secret or ConfigMap volume source. |
 | `automountServiceAccountToken` | `bool` | No | account default | Override token injection for the Job pod. |

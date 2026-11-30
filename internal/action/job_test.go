@@ -236,12 +236,14 @@ func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
 	executor := &JobExecutor{Client: kube}
 	automount := false
+	uid := int64(65532)
 	action := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{
 		Image:                        "example/image:version",
 		Command:                      []string{"/bin/tool"},
 		Args:                         []string{"--config", "target.json"},
 		WorkingDir:                   "/inputs/config",
 		AutomountServiceAccountToken: &automount,
+		RunAsUser:                    &uid,
 		Env: []failoverv1alpha1.EnvVar{
 			{Name: "MODE", Value: "verify"},
 			{Name: "TOKEN", ValueFrom: &failoverv1alpha1.JobEnvValueRef{
@@ -273,6 +275,8 @@ func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
 		pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
 		t.Fatal("Job did not receive the requested execution settings")
 	}
+
+	assertRestrictedJob(t, pod, uid)
 	if container.Env[0].Value != "verify" || container.Env[1].Value != "" ||
 		container.Env[1].ValueFrom.SecretKeyRef.Name != "credential" ||
 		container.Env[1].ValueFrom.SecretKeyRef.Key != "token" {
@@ -465,5 +469,19 @@ func TestTruncateLabel(t *testing.T) {
 	// Deterministic
 	if got2 := truncateLabel(long); got != got2 {
 		t.Error("expected deterministic output")
+	}
+}
+
+func assertRestrictedJob(t *testing.T, pod corev1.PodSpec, uid int64) {
+	t.Helper()
+	if security := pod.SecurityContext; security == nil || security.RunAsUser == nil ||
+		*security.RunAsUser != uid || security.RunAsNonRoot == nil || !*security.RunAsNonRoot ||
+		security.SeccompProfile == nil || security.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Fatal("Job pod does not enforce a non-root user and the default seccomp profile")
+	}
+	if security := pod.Containers[0].SecurityContext; security == nil || security.AllowPrivilegeEscalation == nil ||
+		*security.AllowPrivilegeEscalation || security.Capabilities == nil ||
+		len(security.Capabilities.Drop) != 1 || security.Capabilities.Drop[0] != "ALL" {
+		t.Fatal("Job container did not restrict privileges and drop capabilities")
 	}
 }
