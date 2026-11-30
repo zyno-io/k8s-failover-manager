@@ -116,6 +116,9 @@ blocks the transition. Reserve new addresses through the infrastructure
 inventory first, then reference their stable IDs. Verify guest delivery and an
 external probe separately before publishing traffic.
 
+Add `-ipv4` to the Job arguments when its direct IPv4 egress address is on the
+Vultr API allowlist.
+
 ### Scale
 
 Scales a Deployment or StatefulSet to a target replica count. Useful for scaling down workers on the old primary or scaling up on the new primary.

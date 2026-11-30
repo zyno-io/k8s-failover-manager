@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -168,6 +169,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	configPath := flags.String("config", "", "JSON reservation and instance declaration")
 	tokenPath := flags.String("token-file", "/run/vultr/token", "file with the Vultr API token")
 	attach := flags.Bool("attach", false, "attach the declared reserved IP if it is unattached")
+	ipv4 := flags.Bool("ipv4", false, "use IPv4 for API connections")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -200,17 +202,30 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	defer cancel()
 	a := api{
 		url: vultrAPI, token: strings.TrimSpace(string(token)), interval: time.Second,
-		client: &http.Client{
-			Timeout: 8 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client: providerClient(*ipv4),
 	}
 	if err := a.reconcile(ctx, t, *attach); err != nil {
 		return err
 	}
 	return json.NewEncoder(output).Encode(t)
+}
+
+func providerClient(ipv4 bool) *http.Client {
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	if ipv4 {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", address)
+		}
+		client.Transport = transport
+	}
+	return client
 }
 
 func main() {
