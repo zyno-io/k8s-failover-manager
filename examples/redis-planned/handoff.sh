@@ -22,11 +22,12 @@ require_fenced() {
 
 require_observer_only() {
   for command in REPLICAOF SLAVEOF; do
-    if denied=$(redis "$1" ACL DRYRUN sentinel-observer "$command" NO ONE 2>&1); then
-      echo "Sentinel can change the replication role of $1" >&2
+    # Redis reports the dry-run permission verdict in a successful response.
+    verdict=$(redis "$1" ACL DRYRUN sentinel-observer "$command" NO ONE)
+    if ! printf '%s\n' "$verdict" | grep -Fq 'User sentinel-observer has no permissions'; then
+      echo "Sentinel write fence was not verified for $command at $1" >&2
       return 1
     fi
-    printf '%s\n' "$denied" | grep -qi 'no permissions'
   done
 }
 
