@@ -71,6 +71,13 @@ class DatabaseHandoffTests(unittest.TestCase):
         live[0]["configuration"]["sslSkipVerify"] = True
         self.assertNotEqual(handoff.pxc_channel_shape(configured), handoff.pxc_channel_shape(live))
 
+    def test_pxc_drain_checks_local_xa_state_with_wsrep_off(self):
+        site = MagicMock(config={"pxc": {"preserveUsers": ["operator"]}})
+        with patch.object(handoff, "pxc_query", side_effect=["", "0", "prepared-xid"]) as query:
+            with self.assertRaisesRegex(RuntimeError, "prepared XA transactions"):
+                handoff.pxc_drain(site, ["pxc-0"])
+        self.assertEqual(query.call_args, call(site, "pxc-0", "SET SESSION wsrep_on=OFF; XA RECOVER"))
+
     def test_pxc_persists_source_fence_before_promoting(self):
         source = MagicMock(key="pri")
         standby = MagicMock(key="fo")
