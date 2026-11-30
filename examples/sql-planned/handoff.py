@@ -237,15 +237,17 @@ def pg_preflight(source, standby):
             "the clusters disagree on the configured PostgreSQL writer")
     require(a["spec"]["replica"]["source"] == bid and b["spec"]["replica"]["source"] == aid,
             "the reverse PostgreSQL sources are not configured")
-    return a, b, bid
+    return a, b, aid, bid
 
 
 def pg_handoff(source, standby):
-    a, b, bid = pg_preflight(source, standby)
+    a, b, aid, bid = pg_preflight(source, standby)
     pg_drain(source, standby, a["metadata"]["name"])
     a, _, source_state = pg_role(source)
     require(not source_state["recovery"], "source writer changed during drain")
     committed = lsn_number(source_state["position"])
+    # The return leg may be reading WAL from the archive without streaming.
+    pg_query(source, a["status"]["currentPrimary"], "SELECT pg_switch_wal()")
     wait_for(lambda: lsn_number(pg_role(standby)[2]["position"]) >= committed,
              "target did not reach the final flushed WAL position")
 
@@ -455,12 +457,21 @@ def verify_reverse_replay(engine, source, target, marker):
         primary = live["status"]["currentPrimary"]
         require(pg_query(target, primary, read, database) == marker,
                 "PostgreSQL writer did not commit the client witness")
+        pg_query(target, primary, "CHECKPOINT")
         pg_query(target, primary, "SELECT pg_switch_wal()")
 
         def replayed():
             obj, _, state = pg_role(source)
-            return (state["recovery"] and state["system"] == current["system"]
-                    and pg_query(source, obj["status"]["currentPrimary"], read, database) == marker)
+            instance = obj["status"]["currentPrimary"]
+            if not (state["recovery"] and state["system"] == current["system"]
+                    and pg_query(source, instance, read, database) == marker):
+                return False
+            if state["timeline"] == current["timeline"]:
+                return True
+            # PostgreSQL can replay the new timeline before updating the
+            # checkpoint used by the next planned operation's preflight.
+            pg_query(source, instance, "CHECKPOINT")
+            return pg_role(source)[2]["timeline"] == current["timeline"]
 
     else:
         writer = pxc_members(target, target.owner("pxc"))[0]
