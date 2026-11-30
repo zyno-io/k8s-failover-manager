@@ -71,6 +71,10 @@ Exactly one of `http`, `job`, `scale`, or `waitReady` must be set.
 | `script` | `string` | No | — | Shell script (wrapped in `/bin/sh -c`). Takes precedence over `command` if both are set. |
 | `env` | `[]EnvVar` | No | `[]` | Environment variables. Each entry has `name` and `value` fields (simplified type, not the full Kubernetes `EnvVar`). |
 | `serviceAccountName` | `string` | No | `""` | Service account for the Job's pod. |
+| `args` | `[]string` | No | — | Container command arguments. |
+| `workingDir` | `string` | No | image default | Absolute working directory. |
+| `fileMounts` | `[]JobFileMount` | No | — | Read-only file projections. Each entry has a unique absolute mount path and exactly one Kubernetes Secret or ConfigMap volume source. |
+| `automountServiceAccountToken` | `bool` | No | account default | Override token injection for the Job pod. |
 | `activeDeadlineSeconds` | `int64` | No | `300` | Maximum runtime before the Job is terminated. |
 | `maxRetries` | `int32` | No | `0` | Number of retries on failure (0–10). Maps to Kubernetes `backoffLimit`. |
 

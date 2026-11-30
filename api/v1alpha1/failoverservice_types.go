@@ -120,6 +120,10 @@ type JobAction struct {
 	// +optional
 	Command []string `json:"command,omitempty"`
 
+	// args passes arguments to the container entrypoint or command.
+	// +optional
+	Args []string `json:"args,omitempty"`
+
 	// script wraps the provided script in /bin/sh -c.
 	// +optional
 	Script *string `json:"script,omitempty"`
@@ -128,9 +132,25 @@ type JobAction struct {
 	// +optional
 	Env []EnvVar `json:"env,omitempty"`
 
+	// workingDir is an absolute directory in the container.
+	// +optional
+	// +kubebuilder:validation:Pattern="^/"
+	WorkingDir string `json:"workingDir,omitempty"`
+
+	// fileMounts projects existing Secrets and ConfigMaps into the Job's namespace.
+	// +optional
+	// +listType=map
+	// +listMapKey=mountPath
+	// +kubebuilder:validation:MaxItems=16
+	FileMounts []JobFileMount `json:"fileMounts,omitempty"`
+
 	// serviceAccountName is the service account for the Job pod.
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+
+	// automountServiceAccountToken overrides ServiceAccount token mounting for this Job.
+	// +optional
+	AutomountServiceAccountToken *bool `json:"automountServiceAccountToken,omitempty"`
 
 	// activeDeadlineSeconds is the Job timeout. Defaults to 300.
 	// +optional
@@ -142,6 +162,45 @@ type JobAction struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=10
 	MaxRetries *int32 `json:"maxRetries,omitempty"`
+}
+
+// JobFileMount is a read-only mount of a Secret or ConfigMap in the Job namespace.
+// +kubebuilder:validation:XValidation:rule="(has(self.secret) ? 1 : 0) + (has(self.configMap) ? 1 : 0) == 1",message="exactly one file source must be set"
+type JobFileMount struct {
+	// mountPath is the directory where Kubernetes projects the selected keys.
+	// +required
+	// +kubebuilder:validation:Pattern="^/[^/]"
+	MountPath string `json:"mountPath"`
+
+	// secret selects an existing Secret and optional keys.
+	// +optional
+	Secret *JobSecretFiles `json:"secret,omitempty"`
+
+	// configMap selects an existing ConfigMap and optional keys.
+	// +optional
+	ConfigMap *JobConfigMapFiles `json:"configMap,omitempty"`
+}
+
+// JobSecretFiles describes the Secret files to project into the Job.
+type JobSecretFiles struct {
+	// +kubebuilder:validation:MinLength=1
+	SecretName string       `json:"secretName"`
+	Items      []JobFileKey `json:"items,omitempty"`
+}
+
+// JobConfigMapFiles describes the ConfigMap files to project into the Job.
+type JobConfigMapFiles struct {
+	// +kubebuilder:validation:MinLength=1
+	Name  string       `json:"name"`
+	Items []JobFileKey `json:"items,omitempty"`
+}
+
+// JobFileKey maps an existing source key to a relative file name.
+type JobFileKey struct {
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
+	// +kubebuilder:validation:MinLength=1
+	Path string `json:"path"`
 }
 
 // ScaleAction defines a scale operation on a Deployment or StatefulSet.
@@ -211,15 +270,28 @@ type WaitRemoteAction struct {
 	ActionTimeoutSeconds *int64 `json:"actionTimeoutSeconds,omitempty"`
 }
 
-// EnvVar defines an environment variable for a Job container.
+// EnvVar supplies a literal value or a reference to a value in the Job namespace.
+// +kubebuilder:validation:XValidation:rule="!has(self.valueFrom) || !has(self.value) || size(self.value) == 0",message="a reference cannot be used with a non-empty literal value"
 type EnvVar struct {
-	// name is the environment variable name.
-	// +required
 	Name string `json:"name"`
+	// +optional
+	Value     string          `json:"value"`
+	ValueFrom *JobEnvValueRef `json:"valueFrom,omitempty"`
+}
 
-	// value is the environment variable value.
-	// +required
-	Value string `json:"value"`
+// JobEnvValueRef selects one required existing Secret or ConfigMap key.
+// +kubebuilder:validation:XValidation:rule="(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef) ? 1 : 0) == 1",message="exactly one value source must be set"
+type JobEnvValueRef struct {
+	SecretKeyRef    *JobKeyRef `json:"secretKeyRef,omitempty"`
+	ConfigMapKeyRef *JobKeyRef `json:"configMapKeyRef,omitempty"`
+}
+
+// JobKeyRef identifies a key in an existing object in the Job namespace.
+type JobKeyRef struct {
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
 }
 
 // TransitionActions defines pre/post actions for a specific transition event.
