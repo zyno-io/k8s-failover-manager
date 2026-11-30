@@ -246,3 +246,43 @@ spec:
             body: '{"text":"Failover complete"}'
           ignoreFailure: true
 ```
+
+## Coordinated planned operations
+
+Set `spec.coordinatorClusterID` to the designated controller's cluster ID on
+a new `FailoverService` whose name matches its managed Service. Configure the
+handoff hooks for that controller's role. The coordinator can run without a
+peer kubeconfig. It owns the local DNS alias. If clients use an alias in
+another cluster, coordinate its publication through the operation profile.
+Use one authoritative resource per service, even when the action Jobs
+contact services in both clusters.
+The controller initially publishes the primary address. Verify the actual
+primary and keep both site addresses stable before enrolling a service.
+
+Read `status.operationToken` while the service is idle. Submit
+`spec.operation` with that token, `mode: Planned`, and `target: Failover` or
+`target: Primary`. Use a resource-version-checked update when submitting a
+request. While a run is active, its request and action progress appear in
+`status.transition`, and there is no valid token for another run. The next
+token appears after the post-publication checks succeed. Reusing an already
+consumed token has no effect. `status.lastCompletedOperation` records the
+last completed handoff. `OperationAccepted` reports whether the submitted
+request is running, completed, or rejected.
+
+Pre-actions must fence the source and prove the destination is ready before
+the managed Service changes. Post-actions verify the published path and any
+remaining recovery checks. Keep action inputs immutable and side effects
+safe to retry. Coordinated hooks cannot ignore failures or wait for a peer
+controller. The coordinator rejects changes to the active profile and pauses
+until the accepted profile is restored. A failed action retains the run and
+its Job for investigation. There is no force-advance or automatic conversion
+to an emergency operation. Emergency requests are recognized and disabled.
+The standard best-effort connection flush is skipped for these runs. Use a
+scoped pre-action or service-specific fence when client sockets must close.
+
+A Job can carry bounded `podLabels` for workload-specific policies such as
+mesh admission. Give Jobs only the credentials and network paths used by the
+hand-off checks. Treat write access to action profiles as privileged.
+
+The [Redis rehearsal](https://github.com/zyno-io/k8s-failover-manager/tree/main/examples/redis-planned)
+shows one disposable pair with Sentinel discovery.

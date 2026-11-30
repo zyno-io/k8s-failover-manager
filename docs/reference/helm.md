@@ -19,8 +19,8 @@ helm install k8s-failover-manager ./charts/k8s-failover-manager \
 |-----------|---------|-------------|
 | `failoverConfig.clusterRole` | `primary` | Role of this cluster: `primary` or `failover`. |
 | `failoverConfig.clusterId` | `""` | **Required.** Unique identifier for this cluster. Must be different across clusters. |
-| `failoverConfig.remoteKubeconfigSecret` | `""` | **Required.** Name of the Secret containing the remote cluster's kubeconfig. |
-| `failoverConfig.remoteKubeconfigNamespace` | `""` | **Required.** Namespace of the remote kubeconfig Secret. |
+| `failoverConfig.remoteKubeconfigSecret` | `""` | Name of the Secret for peer synchronization. Omit for a standalone coordinator. |
+| `failoverConfig.remoteKubeconfigNamespace` | `""` | Namespace of the remote kubeconfig Secret. Set together with its name. |
 
 ### Controller Image
 

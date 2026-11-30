@@ -13,6 +13,10 @@ import (
 
 // FailoverEventSpec defines the specification for a FailoverEvent.
 type FailoverEventSpec struct {
+	// operation is the coordinated request that started this transition.
+	// +optional
+	Operation *OperationRequest `json:"operation,omitempty"`
+
 	// failoverServiceRef is the name of the FailoverService this event belongs to.
 	// +required
 	FailoverServiceRef string `json:"failoverServiceRef"`

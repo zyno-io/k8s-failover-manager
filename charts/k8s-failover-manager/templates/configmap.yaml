@@ -1,11 +1,8 @@
 {{- if not .Values.failoverConfig.clusterId }}
 {{- fail "failoverConfig.clusterId is required" }}
 {{- end }}
-{{- if not .Values.failoverConfig.remoteKubeconfigSecret }}
-{{- fail "failoverConfig.remoteKubeconfigSecret is required" }}
-{{- end }}
-{{- if not .Values.failoverConfig.remoteKubeconfigNamespace }}
-{{- fail "failoverConfig.remoteKubeconfigNamespace is required" }}
+{{- if ne (empty .Values.failoverConfig.remoteKubeconfigSecret) (empty .Values.failoverConfig.remoteKubeconfigNamespace) }}
+{{- fail "set both failoverConfig.remoteKubeconfigSecret and failoverConfig.remoteKubeconfigNamespace for peer synchronization" }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap

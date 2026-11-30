@@ -42,7 +42,9 @@ failoverConfig:
 Both clusters **must** have unique `clusterId` values. If the cluster IDs are the same, conflict resolution will produce unpredictable results.
 :::
 
-All three fields — `clusterId`, `remoteKubeconfigSecret`, and `remoteKubeconfigNamespace` — are required. The controller will fail to start if any are missing.
+Set `clusterId` on every controller. Set both remote kubeconfig fields to
+enable peer synchronization. A coordinator that runs its own planned
+operations can leave both fields empty.
 
 ## How Sync Works
 
