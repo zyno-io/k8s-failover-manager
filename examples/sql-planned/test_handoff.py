@@ -1,0 +1,72 @@
+import base64
+import json
+import unittest
+from unittest.mock import MagicMock, call, patch
+
+import handoff
+
+
+class DatabaseHandoffTests(unittest.TestCase):
+    def test_unexpected_pg_token_does_not_promote_target(self):
+        primary = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        start = {"metadata": {"name": "pg-pri", "uid": "a"},
+                 "spec": {"replica": {"primary": "pg-pri", "source": "pg-fo"}},
+                 "status": {"demotionToken": "previous"}}
+        replica = {"metadata": {"name": "pg-fo", "uid": "b"},
+                   "spec": {"replica": {"primary": "pg-pri", "source": "pg-pri"}}}
+        writer_state = {"recovery": False, "system": "123", "position": "0/FF", "timeline": 1}
+        replica_state = dict(writer_state, recovery=True)
+        token = base64.b64encode(json.dumps({
+            "latestCheckpointTimelineID": 1, "databaseSystemIdentifier": "456",
+            "latestCheckpointREDOLocation": "0/110",
+        }).encode()).decode()
+        primary.owner.return_value = {
+            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo"}},
+            "status": {"demotionToken": token},
+        }
+
+        def read(site):
+            if site is primary:
+                return start, "pg-pri", writer_state
+            return replica, "pg-fo", replica_state
+
+        with (patch.object(handoff, "pg_role", side_effect=read),
+              patch.object(handoff, "pg_drain"),
+              patch.object(handoff, "wait_for", side_effect=lambda check, *_: check())):
+            with self.assertRaisesRegex(RuntimeError, "another system ID"):
+                handoff.pg_handoff(primary, standby)
+
+        primary.publish_role.assert_called_once_with("postgres", {"primary": "pg-fo", "source": "pg-fo"})
+        standby.publish_role.assert_not_called()
+
+    def test_target_only_gtids_fail_pxc_preflight(self):
+        primary = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        with (patch.object(handoff, "pxc_members", side_effect=[["pri-0"], ["fo-0"]]),
+              patch.object(handoff, "pxc_state", side_effect=[(True, "server:1-5"), (False, "server:1-4")]) as state,
+              patch.object(handoff, "pxc_query", return_value="0")):
+            with self.assertRaisesRegex(RuntimeError, "standby-only GTIDs"):
+                handoff.pxc_preflight(primary, standby)
+        self.assertEqual(state.call_args_list, [call(standby, "fo-0"), call(primary, "pri-0")])
+        primary.set_gate.assert_not_called()
+        standby.set_gate.assert_not_called()
+        primary.publish_role.assert_not_called()
+        standby.publish_role.assert_not_called()
+
+    def test_delegated_values_are_patched_with_object_preconditions(self):
+        site = handoff.Site("fo", {})
+        configmap = {"metadata": {"name": "cnpg-role", "uid": "uid-a", "resourceVersion": "18"}}
+        with patch.object(handoff.Site, "kubectl") as mock:
+            site.change("configmap", configmap, "/data/values.yaml", "role")
+        args = mock.call_args.args
+        self.assertEqual(args[:5], ("patch", "configmap", "cnpg-role", "--type=json", "-p"))
+        self.assertEqual(json.loads(args[-1]), [
+            {"op": "test", "path": "/metadata/uid", "value": "uid-a"},
+            {"op": "test", "path": "/metadata/resourceVersion", "value": "18"},
+            {"op": "add", "path": "/data/values.yaml", "value": "role"},
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()
