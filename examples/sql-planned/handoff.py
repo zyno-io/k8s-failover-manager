@@ -105,9 +105,13 @@ class Site:
         result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "gates", expected, timeout=45)
         require(result == expected, f"{self.key} client admission was not observed as {expected}")
 
-    def app_writes(self, engine, operation):
+    def app_writes(self, engine, operation, instance):
         probe = self.config[engine]["writerProbe"]
-        result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "writer", operation, timeout=75)
+        native = self.config[engine].get("writerProbeCommand")
+        if native:
+            result = self.kubectl("exec", f"pod/{probe}", "--", *native, "write", operation, instance, timeout=75)
+        else:
+            result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "writer", operation, timeout=75)
         require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
 
 
@@ -405,8 +409,7 @@ def verify_reverse_replay(engine, source, target, marker):
     else:
         writer = pxc_members(target, target.owner("pxc"))[0]
         require(not pxc_state(target, writer)[0], "target is no longer writable")
-        pxc_query(target, writer, f"USE `{database}`; {write}")
-        require(pxc_query(target, writer, f"USE `{database}`; {read}") == marker, "PXC witness write failed")
+        require(pxc_query(target, writer, f"USE `{database}`; {read}") == marker, "PXC writer did not commit the client witness")
 
         def replayed():
             return all(pxc_state(source, member)[0] and
@@ -470,7 +473,7 @@ def run_handoff(engine, phase, source, target):
     elif phase == "verify":
         marker = uuid4().hex
         for site in (source, target):
-            site.app_writes(engine, marker)
+            site.app_writes(engine, marker, target.config[engine]["instance"])
         source.guard_gates(engine, "closed")
         verify_reverse_replay(engine, source, target, marker)
         # Admission may reopen only after both clients verified TLS and writes.
