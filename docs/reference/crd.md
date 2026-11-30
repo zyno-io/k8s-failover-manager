@@ -286,3 +286,26 @@ hand-off checks. Treat write access to action profiles as privileged.
 
 The [Redis rehearsal](https://github.com/zyno-io/k8s-failover-manager/tree/main/examples/redis-planned)
 shows one disposable pair with Sentinel discovery.
+
+### Delegated aliases
+
+A coordinated profile can use `spec.aliases` to publish a group of existing
+ExternalName Services. List each alias with its `name`, `cluster` (`Local` or
+`Peer`), `primaryAddress`, and `failoverAddress`. All aliases live in the
+FailoverService namespace on their respective clusters. Annotate each with
+`k8s-failover.zyno.io/alias-owner` set to the FailoverService name. The backing
+Services must already exist and their GitOps configuration must delegate the
+live `spec.externalName` field.
+
+Before the first request, all aliases must agree with primary. Idle
+reconciliation reports drift and blocks new handoffs until the actual
+datastore role and DNS are reconciled. During a handoff, the controller
+validates all aliases, updates only their ExternalName values, and can
+resume a partial publication. Keep client admission closed until the
+post-actions verify the whole group. A group update spans multiple API
+requests.
+
+Use a peer kubeconfig with access to the listed Services when a group
+includes peer aliases. Set `failoverConfig.disableRemoteSync: true` for
+coordinated-only installs, so the peer credential only needs the scoped
+permissions for alias publication.

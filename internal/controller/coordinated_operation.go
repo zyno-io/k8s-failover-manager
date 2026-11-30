@@ -27,7 +27,11 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 	// Bootstrap points to the already verified primary. Once initialized,
 	// the last completed operation is the authority for idle DNS repair.
 	active := fs.Status.LastKnownFailoverActive != nil && *fs.Status.LastKnownFailoverActive
-	if err := r.ServiceManager.ReconcileWithDirection(ctx, fs, active); err != nil {
+	if len(fs.Spec.Aliases) > 0 {
+		if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
+			return r.reportAliasFailure(ctx, fs, err)
+		}
+	} else if err := r.ServiceManager.ReconcileWithDirection(ctx, fs, active); err != nil {
 		return ctrl.Result{}, err
 	}
 

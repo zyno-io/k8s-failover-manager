@@ -58,6 +58,50 @@ spec:
           spec:
             description: spec defines the desired state of FailoverService
             properties:
+              aliases:
+                description: aliases replaces the generated Service with a group of
+                  existing, delegated ExternalName Services.
+                items:
+                  description: ExternalNameAlias is a pre-existing Service delegated
+                    to one coordinated profile.
+                  properties:
+                    cluster:
+                      description: cluster selects the local or configured peer Kubernetes
+                        API.
+                      enum:
+                      - Local
+                      - Peer
+                      type: string
+                    failoverAddress:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    name:
+                      description: name identifies a Service in the FailoverService
+                        namespace.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([a-z0-9\-]*[a-z0-9])?$
+                      type: string
+                    primaryAddress:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - cluster
+                  - failoverAddress
+                  - name
+                  - primaryAddress
+                  type: object
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - cluster
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: delegated aliases are immutable
+                  rule: self == oldSelf
               coordinatorClusterID:
                 description: |-
                   coordinatorClusterID enables coordinated operation requests on the named controller.
@@ -3413,6 +3457,10 @@ spec:
                 == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress
                 == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress
                 == oldSelf.failoverCluster.failoverModeAddress)'
+            - message: delegated aliases require a coordinator
+              rule: '!has(self.aliases) || has(self.coordinatorClusterID)'
+            - message: the alias publication mode is immutable
+              rule: has(self.aliases) == has(oldSelf.aliases)
           status:
             description: status defines the observed state of FailoverService
             properties:

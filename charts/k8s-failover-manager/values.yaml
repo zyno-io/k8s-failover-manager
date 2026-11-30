@@ -8,6 +8,8 @@ failoverConfig:
   remoteKubeconfigSecret: ""
   # remoteKubeconfigNamespace is the namespace of the remote kubeconfig Secret. Required.
   remoteKubeconfigNamespace: ""
+  # disableRemoteSync permits scoped peer API access without the legacy peer watch or sync.
+  disableRemoteSync: false
 
 # Controller manager image
 image:
