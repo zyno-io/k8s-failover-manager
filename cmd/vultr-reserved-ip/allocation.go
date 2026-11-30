@@ -166,8 +166,8 @@ func claimConfigMap(ctx context.Context, client coreclient.CoreV1Interface, name
 	if namespace == "" {
 		return errors.New("allocation claim requires a namespace")
 	}
-	// Use only the stable provider label so edits to the router, family, or
-	// region cannot grant another attempt for the same reservation slot.
+	// Use only the stable provider label so family or region edits cannot
+	// grant another attempt for the same reservation slot.
 	digest := sha256.Sum256([]byte(t.Allocation.Label))
 	name := fmt.Sprintf("vultr-reservation-%x", digest)
 	marker := &corev1.ConfigMap{

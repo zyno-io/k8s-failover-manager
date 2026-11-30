@@ -17,22 +17,22 @@ import (
 
 func TestReconcileAllocation(t *testing.T) {
 	config := target{
-		InstanceID: "770243f5-9a31-48eb-8371-aa054a573371", Region: "atl",
+		Region:     "atl",
 		Allocation: &allocation{Label: "s24-vatl-example-v4", IPType: "v4"},
 	}
 	for _, tc := range []struct {
-		name                      string
-		initial, duplicate        bool
-		allocate, lostResponse    bool
-		hideAfterCreate           bool
-		firstError, retryError    string
-		wantCreates, wantAttaches int
+		name                   string
+		initial, duplicate     bool
+		allocate, lostResponse bool
+		hideAfterCreate        bool
+		firstError, retryError string
+		wantCreates            int
 	}{
-		{name: "recover existing on second page", initial: true, wantAttaches: 1},
+		{name: "recover existing on second page", initial: true},
 		{name: "reject duplicate across pages", initial: true, duplicate: true, firstError: "multiple Vultr reservations"},
 		{name: "missing with no allocation authorization", firstError: "no reservation found"},
-		{name: "allocate, attach and reuse", allocate: true, wantCreates: 1, wantAttaches: 1},
-		{name: "recover lost creation response", allocate: true, lostResponse: true, wantCreates: 1, wantAttaches: 1},
+		{name: "allocate and reuse", allocate: true, wantCreates: 1},
+		{name: "recover lost creation response", allocate: true, lostResponse: true, wantCreates: 1},
 		{
 			name:     "block a second create when the first outcome remains unknown",
 			allocate: true, lostResponse: true, hideAfterCreate: true, wantCreates: 1,
@@ -52,10 +52,6 @@ func TestReconcileAllocation(t *testing.T) {
 				lock.Lock()
 				defer lock.Unlock()
 				switch req.Method + " " + req.URL.Path {
-				case "GET /instances/" + config.InstanceID:
-					_ = json.NewEncoder(w).Encode(map[string]any{"instance": map[string]string{
-						"id": config.InstanceID, "region": config.Region,
-					}})
 				case "GET /reserved-ips":
 					reservations := []reservation{}
 					next := ""
@@ -90,10 +86,6 @@ func TestReconcileAllocation(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]reservation{"reserved_ip": r})
 				case "GET /reserved-ips/" + r.ID:
 					_ = json.NewEncoder(w).Encode(map[string]reservation{"reserved_ip": r})
-				case "POST /reserved-ips/" + r.ID + "/attach":
-					requests <- "attach"
-					r.InstanceID = config.InstanceID
-					w.WriteHeader(http.StatusNoContent)
 				default:
 					t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -106,24 +98,16 @@ func TestReconcileAllocation(t *testing.T) {
 				claim = testAllocationClaim(t)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			got, err := a.reconcile(ctx, config, true, claim)
+			got, err := a.reconcile(ctx, config, claim)
 			cancel()
 			checkAllocationOutcome(t, got, err, tc.firstError)
 			if tc.allocate {
-				got, err := a.reconcile(t.Context(), config, true, claim)
+				got, err := a.reconcile(t.Context(), config, claim)
 				checkAllocationOutcome(t, got, err, tc.retryError)
 			}
-			creates, attaches := 0, 0
 			close(requests)
-			for kind := range requests {
-				if kind == "create" {
-					creates++
-				} else {
-					attaches++
-				}
-			}
-			if creates != tc.wantCreates || attaches != tc.wantAttaches {
-				t.Fatalf("got %d creates and %d attaches, want %d and %d", creates, attaches, tc.wantCreates, tc.wantAttaches)
+			if creates := len(requests); creates != tc.wantCreates {
+				t.Fatalf("got %d creates, want %d", creates, tc.wantCreates)
 			}
 		})
 	}
