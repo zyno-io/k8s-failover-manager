@@ -99,6 +99,33 @@ class DatabaseHandoffTests(unittest.TestCase):
         primary.publish_role.assert_called_once_with("postgres", {"primary": "pg-fo", "source": "pg-fo"})
         standby.publish_role.assert_called_once_with("postgres", promoted_role)
 
+    def test_pg_reverse_replay_refreshes_the_replica_checkpoint(self):
+        source = MagicMock(config={"postgres": {"witnessDatabase": "pg_handoff_probe"}})
+        target = MagicMock(config=source.config)
+        old = {"status": {"currentPrimary": "pg-pri-0"}}
+        new = {"status": {"currentPrimary": "pg-fo-0"}}
+        writer = {"recovery": False, "system": "123", "timeline": 2}
+        replica = dict(writer, recovery=True, timeline=1)
+        marker = "a" * 32
+        read = "SELECT marker FROM k8sfm_handoff_witness WHERE id=1"
+
+        with (patch.object(handoff, "pg_role", side_effect=[
+            (new, "pg-fo", writer),
+            (old, "pg-pri", replica),
+            (old, "pg-pri", dict(replica, timeline=2)),
+        ]),
+              patch.object(handoff, "pg_query", side_effect=[marker, "", "", marker, ""]) as query,
+              patch.object(handoff, "wait_for", side_effect=lambda check, *_: self.assertTrue(check()))):
+            handoff.verify_reverse_replay("postgres", source, target, marker)
+
+        self.assertEqual(query.call_args_list, [
+            call(target, "pg-fo-0", read, "pg_handoff_probe"),
+            call(target, "pg-fo-0", "CHECKPOINT"),
+            call(target, "pg-fo-0", "SELECT pg_switch_wal()"),
+            call(source, "pg-pri-0", read, "pg_handoff_probe"),
+            call(source, "pg-pri-0", "CHECKPOINT"),
+        ])
+
     def test_target_only_gtids_fail_pxc_preflight(self):
         primary = MagicMock(key="pri")
         standby = MagicMock(key="fo")

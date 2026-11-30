@@ -457,12 +457,21 @@ def verify_reverse_replay(engine, source, target, marker):
         primary = live["status"]["currentPrimary"]
         require(pg_query(target, primary, read, database) == marker,
                 "PostgreSQL writer did not commit the client witness")
+        pg_query(target, primary, "CHECKPOINT")
         pg_query(target, primary, "SELECT pg_switch_wal()")
 
         def replayed():
             obj, _, state = pg_role(source)
-            return (state["recovery"] and state["system"] == current["system"]
-                    and pg_query(source, obj["status"]["currentPrimary"], read, database) == marker)
+            instance = obj["status"]["currentPrimary"]
+            if not (state["recovery"] and state["system"] == current["system"]
+                    and pg_query(source, instance, read, database) == marker):
+                return False
+            if state["timeline"] == current["timeline"]:
+                return True
+            # PostgreSQL can replay the new timeline before updating the
+            # checkpoint used by the next planned operation's preflight.
+            pg_query(source, instance, "CHECKPOINT")
+            return pg_role(source)[2]["timeline"] == current["timeline"]
 
     else:
         writer = pxc_members(target, target.owner("pxc"))[0]
