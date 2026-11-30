@@ -103,11 +103,17 @@ class Site:
                 # Use a fresh resource version so drift cannot be overwritten.
                 self.change("ciliumnetworkpolicies.cilium.io", current, "/spec", policy[state])
 
-    def guard_gates(self, engine, expected):
+    def guard_gates(self, engine, expected, host=None):
         # Test from an ordinary client path using a probe with a fixed identity.
         # Its exit status must distinguish policy rejection from tooling errors.
-        probe = self.config[engine]["gateProbe"]
-        result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "gates", expected, timeout=45)
+        config = self.config[engine]
+        namespace = config.get("gateProbeNamespace", NS)
+        probe = config["gateProbe"]
+        args = ["--namespace", namespace, "exec", f"pod/{probe}", "--", "python3",
+                "/probes/probe.py", engine, "gates", expected]
+        if host:
+            args.append(host)
+        result = self.kubectl(*args, timeout=45)
         require(result == expected, f"{self.key} client admission was not observed as {expected}")
 
     def app_writes(self, engine, operation, instance):
@@ -132,6 +138,13 @@ def wait_for(check, reason, timeout=260):
             last_error = err
         time.sleep(3)
     raise RuntimeError(f"{reason}. Last API/SQL error: {last_error}")
+
+
+def verify_admission(site, peer, engine, expected):
+    site.guard_gates(engine, expected)
+    if engine == "pxc":
+        peer.guard_gates(engine, expected, host=site.config["pxc"]["meshGateHost"])
+    return True
 
 
 def pg_query(site, instance, sql, database="postgres"):
@@ -328,11 +341,11 @@ def pxc_drain(site, instances):
             except CommandFailed as err:
                 if "Unknown thread id" not in str(err):
                     raise
-        counts = pxc_query(site, member, f"""
+        remaining = f"""
           SELECT (SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE {selection})
             + (SELECT COUNT(*) FROM information_schema.INNODB_TRX);
-        """)
-        require(counts == "0", f"unsettled SQL work on {member}")
+        """
+        wait_for(lambda: pxc_query(site, member, remaining) == "0", f"unsettled SQL work on {member}", timeout=20)
         # PXC rejects XA RECOVER when wsrep is enabled for the session.
         # Disable it on this disposable connection only to inspect local XA state.
         prepared = pxc_query(site, member, "SET SESSION wsrep_on=OFF; XA RECOVER")
@@ -362,6 +375,8 @@ def pxc_handoff(source, standby):
     reverse = channels(source, a, False)
     instance = a["metadata"]["name"]
     disconnect_proxy(source, f"app.kubernetes.io/instance={instance},app.kubernetes.io/component=haproxy")
+    wait_for(lambda: verify_admission(source, standby, "pxc", "closed"),
+             "former writer admission changed after proxy replacement")
     pxc_drain(source, source_members)
 
     # First persist the replica role. While the operator still considers this
@@ -488,19 +503,19 @@ def run_handoff(engine, phase, source, target):
     elif phase == "handoff":
         if engine == "pxc":
             pxc_preflight(source, target)
-        for site in (target, source):
+        for site, peer in ((target, source), (source, target)):
             site.set_gate(engine, "closed")
-            wait_for(lambda: site.guard_gates(engine, "closed") is None, "client gate did not close")
+            wait_for(lambda: verify_admission(site, peer, engine, "closed"), "client gate did not close")
         (pg_handoff if engine == "postgres" else pxc_handoff)(source, target)
     elif phase == "verify":
         marker = uuid4().hex
         for site in (source, target):
             site.app_writes(engine, marker, target.config[engine]["instance"])
-        source.guard_gates(engine, "closed")
+        verify_admission(source, target, engine, "closed")
         verify_reverse_replay(engine, source, target, marker)
         # Admission may reopen only after both clients verified TLS and writes.
         target.set_gate(engine, "open")
-        wait_for(lambda: target.guard_gates(engine, "open") is None, "target application gate did not reopen")
+        wait_for(lambda: verify_admission(target, source, engine, "open"), "target application gate did not reopen")
         print("Both sites verified the DNS and write path. Target client admission is open.")
     else:
         raise RuntimeError("unknown SQL phase")
