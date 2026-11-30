@@ -49,12 +49,16 @@ inventory has keys `pri` and `fo` with the fields below.
 | PXC | `channel`, `replicaChannel` with site-specific TLS-verified upstreams, `preserveUsers` |
 
 Each gate entry carries its Cilium policy `name` and complete `closed` and
-`open` specs. The ordinary probe command `/probes/check-gates` receives the
-expected state and must test every relevant direct and proxy path before
-printing that state. The scoped writer probe `/probes/check-writer` must
-perform a TLS-verified write through each of the engine's aliases,
-then return exactly the provided marker. Keep those fixture contracts
-and the inventory versioned together.
+`open` specs. Mount `probe.py` and the site-specific `endpoints.json` into
+the probe Pods at `/probes`. The ordinary gate probe uses every relevant
+direct and proxy target from `gates` and first verifies an independent
+`control` endpoint stays reachable. All endpoints use `host` and `port`.
+The scoped writer probe uses the `writers` list and the witness
+`database`. Mount the client trust chain at `/db-trust/ca.crt` and supply
+its scoped `SQL_PROBE_USER` and `SQL_PROBE_PASSWORD`. The writer probe
+needs the corresponding psql or mysql client. It verifies TLS and writes
+the given marker through each alias before printing that marker.
+Version the probe inventory with the profile.
 
 Use `profile.py --engine postgres` or `--engine pxc` with a pinned image
 containing kubectl and Python 3.10 or later. Submit a planned request with the current

@@ -102,12 +102,12 @@ class Site:
         # Test from an ordinary client path using a probe with a fixed identity.
         # Its exit status must distinguish policy rejection from tooling errors.
         probe = self.config[engine]["gateProbe"]
-        result = self.kubectl("exec", f"pod/{probe}", "--", "/probes/check-gates", expected, timeout=45)
+        result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "gates", expected, timeout=45)
         require(result == expected, f"{self.key} client admission was not observed as {expected}")
 
     def app_writes(self, engine, operation):
         probe = self.config[engine]["writerProbe"]
-        result = self.kubectl("exec", f"pod/{probe}", "--", "/probes/check-writer", operation, timeout=75)
+        result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "writer", operation, timeout=75)
         require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
 
 
