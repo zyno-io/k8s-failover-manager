@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,27 @@ import (
 	"testing"
 	"time"
 )
+
+func TestProviderClientIPv4(t *testing.T) {
+	client := providerClient(true)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	dial := client.Transport.(*http.Transport).DialContext
+	address := listener.Addr().String()
+	connection, err := dial(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatalf("dialing IPv4 loopback: %v", err)
+	}
+	_ = connection.Close()
+	connection, err = dial(t.Context(), "tcp", "[::1]:1")
+	if err == nil {
+		_ = connection.Close()
+		t.Fatal("IPv4 mode connected to an IPv6 address")
+	}
+}
 
 func TestReconcile(t *testing.T) {
 	const router = "770243f5-9a31-48eb-8371-aa054a573371"
