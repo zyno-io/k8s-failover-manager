@@ -62,6 +62,34 @@ class DatabaseHandoffTests(unittest.TestCase):
         live[0]["configuration"]["sslSkipVerify"] = True
         self.assertNotEqual(handoff.pxc_channel_shape(configured), handoff.pxc_channel_shape(live))
 
+    def test_pxc_persists_source_fence_before_promoting(self):
+        source = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        operations = MagicMock()
+        operations.attach_mock(source, "source")
+        operations.attach_mock(standby, "standby")
+        primary = {"metadata": {"name": "mysql-pri"}}
+        replica = {"metadata": {"name": "mysql-fo"}}
+
+        def state(site, _member):
+            writable = site is standby and standby.publish_role.called
+            return not writable, "server:1-5"
+
+        with (patch.object(handoff, "pxc_preflight", return_value=(primary, replica, ["pri-0"], ["fo-0"])),
+              patch.object(handoff, "channels", side_effect=[["write"], ["follow"]]),
+              patch.object(handoff, "pxc_state", side_effect=state),
+              patch.object(handoff, "pxc_query", side_effect=lambda *args: "1\t1"),
+              patch.object(handoff, "pxc_channels_match", return_value=True),
+              patch.object(handoff, "disconnect_proxy"),
+              patch.object(handoff, "pxc_drain"),
+              patch.object(handoff, "wait_for", side_effect=lambda check, *_: self.assertTrue(check()))):
+            handoff.pxc_handoff(source, standby)
+
+        self.assertEqual(operations.mock_calls, [
+            call.source.publish_role("pxc", ["follow"]),
+            call.standby.publish_role("pxc", ["write"]),
+        ])
+
     def test_delegated_values_are_patched_with_object_preconditions(self):
         site = handoff.Site("fo", {})
         configmap = {"metadata": {"name": "cnpg-role", "uid": "uid-a", "resourceVersion": "18"}}

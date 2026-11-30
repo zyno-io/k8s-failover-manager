@@ -367,14 +367,19 @@ def pxc_handoff(source, standby):
         return True
 
     wait_for(all_caught_up, "standby missed the final source GTID set")
-    standby.publish_role("pxc", incoming)
-    wait_for(lambda: pxc_channels_match(standby, incoming)
-             and all(not pxc_state(standby, pod)[0] for pod in standby_members),
-             "standby did not stop incoming replication and become writable")
+    # Persist the old writer's read-only role before promoting. A process
+    # restart between role changes must preserve the desired replica role.
     source.publish_role("pxc", reverse)
     wait_for(lambda: pxc_channels_match(source, reverse)
              and all(pxc_state(source, pod)[0] for pod in source_members),
              "former writer did not rejoin read-only")
+    require(all(pxc_state(source, pod)[1] == position for pod, position in zip(source_members, final, strict=True)),
+            "source GTIDs changed while persisting the read-only fence")
+    require(all_caught_up(), "standby GTIDs changed while persisting the read-only fence")
+    standby.publish_role("pxc", incoming)
+    wait_for(lambda: pxc_channels_match(standby, incoming)
+             and all(not pxc_state(standby, pod)[0] for pod in standby_members),
+             "standby did not stop incoming replication and become writable")
     print("PXC switched after all source GTIDs were observed on all eligible target members")
 
 
@@ -452,7 +457,10 @@ def run_handoff(engine, phase, source, target):
         site.check_identity()
         site.values(engine)
 
-    if phase == "handoff":
+    if phase == "preflight" and engine == "pxc":
+        pxc_preflight(source, target)
+        print("PXC API identity, role delegation, Galera state and initial GTID checks passed.")
+    elif phase == "handoff":
         if engine == "pxc":
             pxc_preflight(source, target)
         for site in (target, source):

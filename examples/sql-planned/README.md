@@ -76,5 +76,12 @@ handoff.
 PXC samples standby before primary and rejects standby-only GTIDs before
 touching the client gates.
 Resolve and verify any differences through the engine's recovery procedure.
+Run `handoff.py pxc preflight` with the mounted inventory and standard
+source and target variables to verify API identity, delegation, engine roles,
+and GTID compatibility without changing either site.
+During handoff the source is made read-only, the receiver catches up, and
+the source replica role is persisted before promotion. Both sides remain
+fenced during the brief reciprocal replication configuration. The action
+checks the GTID boundary again after persisting that role.
 CNPG requires a fresh demotion token with the original system ID and
 timeline and a shutdown checkpoint covering the final flushed WAL.
