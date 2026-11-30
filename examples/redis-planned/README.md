@@ -3,11 +3,12 @@
 This fixture uses two disposable Redis instances with AOF and one Sentinel
 per site. The app account has access to drill keys. The two data instances
 share credentials for replication and use persistent config and ACL files.
-The Sentinel account has a separate password. Its quorum is two, so a
-singleton cannot elect a writer on its own.
+Each Sentinel uses its own monitoring account with no permission to change
+replication roles. A standalone Sentinel can otherwise attempt to correct
+replica topology even when it lacks election quorum.
 
 Provide the same `redis-drill-auth` Secret with independent `admin`, `app`,
-and `sentinel` passwords in the dedicated namespace at both sites. Render
+`observer`, and `sentinel` passwords in the dedicated namespace at both sites. Render
 `fixture.py` once for each site, choosing the existing StorageClass and the
 same pinned Redis image. Pass both Cilium cluster identities for the
 two-cluster fixture. Without them, the fixture uses ordinary cluster DNS and

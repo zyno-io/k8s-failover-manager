@@ -6,8 +6,11 @@ import json
 REDIS_START = r'''
 set -eu
 if [ ! -s /data/users.acl ]; then
-  printf 'user default on >%s ~* &* +@all\nuser app %s >%s ~drill:* +@connection +get +set\n' \
-    "$ADMIN" "$APP_STATE" "$APP_PASSWORD" > /data/users.acl
+  {
+    printf 'user default on >%s ~* &* +@all\n' "$ADMIN"
+    printf 'user app %s >%s ~drill:* +@connection +get +set\n' "$APP_STATE" "$APP_PASSWORD"
+    printf 'user sentinel-observer on >%s &__sentinel__:hello +ping +info +role +client|setname +subscribe +publish\n' "$OBSERVER_PASSWORD"
+  } > /data/users.acl
 fi
 if [ ! -s /data/redis.conf ]; then
   printf 'dir /data\nport 6379\nappendonly yes\nappendfsync everysec\naclfile /data/users.acl\nmasterauth %s\nreplica-read-only yes\n' \
@@ -21,9 +24,9 @@ exec redis-server /data/redis.conf
 
 SENTINEL_START = r'''
 set -eu
-# Quorum 2 on this one-Sentinel fixture deliberately disables autonomous failover.
-printf 'port 26379\nrequirepass %s\nsentinel resolve-hostnames yes\nsentinel announce-hostnames yes\nsentinel monitor drill %s 6379 2\nsentinel auth-pass drill %s\n' \
-  "$SENTINEL_PASSWORD" "$TARGET" "$ADMIN" > /data/sentinel.conf
+# The observer ACL also fences topology corrections by either Sentinel.
+printf 'port 26379\nrequirepass %s\nsentinel resolve-hostnames yes\nsentinel announce-hostnames yes\nsentinel monitor drill %s 6379 2\nsentinel auth-user drill sentinel-observer\nsentinel auth-pass drill %s\n' \
+  "$SENTINEL_PASSWORD" "$TARGET" "$OBSERVER_PASSWORD" > /data/sentinel.conf
 exec redis-server /data/sentinel.conf --sentinel
 '''
 
@@ -105,14 +108,14 @@ def main():
             "name": "redis-drill-auth", "key": key,
         }}}
 
-    admin = secret("ADMIN", "admin")
+    observer = secret("OBSERVER_PASSWORD", "observer")
     workload(redis_name, 6379, REDIS_START, [
-        admin, secret("APP_PASSWORD", "app"),
+        secret("ADMIN", "admin"), secret("APP_PASSWORD", "app"), observer,
         {"name": "APP_STATE", "value": "on" if args.site == "pri" else "off"},
         {"name": "UPSTREAM", "value": "" if args.site == "pri" else dns("redis-pri")},
     ], "admin", persistent=True)
     workload(sentinel_name, 26379, SENTINEL_START, [
-        admin, secret("SENTINEL_PASSWORD", "sentinel"),
+        observer, secret("SENTINEL_PASSWORD", "sentinel"),
         {"name": "TARGET", "value": dns(redis_name)},
     ], "sentinel")
 

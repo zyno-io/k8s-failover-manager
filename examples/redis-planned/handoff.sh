@@ -20,6 +20,16 @@ require_fenced() {
   ! printf '%s\n' "$connections" | grep -Eq '(^| )user=app( |$)'
 }
 
+require_observer_only() {
+  for command in REPLICAOF SLAVEOF; do
+    if denied=$(redis "$1" ACL DRYRUN sentinel-observer "$command" NO ONE 2>&1); then
+      echo "Sentinel can change the replication role of $1" >&2
+      return 1
+    fi
+    printf '%s\n' "$denied" | grep -qi 'no permissions'
+  done
+}
+
 wait_replica() {
   for attempt in $(seq 1 30); do
     writer_info=$(redis "$1" INFO replication | tr -d '\r')
@@ -52,6 +62,8 @@ case "$1" in
   fence-and-drain)
     require_role "$SOURCE" master
     require_fenced "$TARGET"
+    require_observer_only "$SOURCE"
+    require_observer_only "$TARGET"
     wait_replica "$SOURCE" "$TARGET"
     redis "$SOURCE" ACL SETUSER app off
     redis "$SOURCE" ACL SAVE
