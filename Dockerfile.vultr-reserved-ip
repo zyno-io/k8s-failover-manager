@@ -1,8 +1,10 @@
-FROM golang:1.26 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/vultr-reserved-ip ./cmd/vultr-reserved-ip
-RUN CGO_ENABLED=0 go build -trimpath -o /vultr-reserved-ip ./cmd/vultr-reserved-ip
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} GOTOOLCHAIN=local go build -trimpath -o /vultr-reserved-ip ./cmd/vultr-reserved-ip
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /vultr-reserved-ip /
