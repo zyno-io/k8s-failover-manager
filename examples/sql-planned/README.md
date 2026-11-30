@@ -12,6 +12,13 @@ writer alias. The pre-action fences both sites, disconnects old proxy and
 SQL sessions, and switches the engine. The post-action verifies both client
 paths and reverse replication before opening application admission.
 
+To adopt an existing MySQL alias, pass its Service name with `--pxc-alias`
+and its namespace with `--namespace`. Keep the Job inputs in that namespace
+and grant the Job access to the database resources in `db`. If the existing
+primary Service points straight to a local HAProxy name, pass that name as
+`--pxc-peer-primary-address` to preserve the primary alias's destination
+until the first planned handoff.
+
 ## Site enrollment
 
 - Mount the primary site's rotating scoped kubeconfig as `kubeconfig` in
