@@ -198,7 +198,11 @@ def disconnect_proxy(site, selector, deployment=None):
 
 def pg_drain(site, peer, cluster):
     pooler = site.config["postgres"]["pooler"]
-    site.get("poolers.postgresql.cnpg.io", pooler)
+    pooler_spec = site.get("poolers.postgresql.cnpg.io", pooler)["spec"]["pgbouncer"]
+    require(not pooler_spec.get("authQuerySecret")
+            and not pooler_spec.get("authQuery")
+            and not any(pooler_spec.get("parameters", {}).get(key) for key in ("auth_user", "auth_dbname")),
+            "PostgreSQL drain requires the built-in PgBouncer authentication configuration")
     disconnect_proxy(site, f"cnpg.io/poolerName={pooler}", deployment=pooler)
     wait_for(lambda: verify_admission(site, peer, "postgres", "closed"),
              "former writer admission changed after pooler replacement")
@@ -206,7 +210,12 @@ def pg_drain(site, peer, cluster):
     instances = [pod["metadata"]["name"] for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")]
     require(instances, f"no PostgreSQL members found at {site.key}")
     for instance in instances:
-        app_sessions = "backend_type='client backend' AND client_addr IS NOT NULL AND pid<>pg_backend_pid()"
+        # A new pooler may keep its certificate-authenticated password lookup
+        # connection open while its ordinary client ingress is fenced.
+        app_sessions = """
+          backend_type='client backend' AND client_addr IS NOT NULL AND pid<>pg_backend_pid()
+          AND (usename='cnpg_pooler_pgbouncer' AND datname='postgres' AND state='idle') IS NOT TRUE
+        """
         pg_query(site, instance, f"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE {app_sessions}")
         remaining = f"""
           SELECT (SELECT count(*) FROM pg_stat_activity WHERE {app_sessions})
