@@ -78,6 +78,11 @@ containing kubectl and Python 3.10 or later. Submit a planned request with the c
 current engine roles and client admission before repairing a partial
 handoff.
 
+The default-branch image workflow publishes
+`ghcr.io/zyno-io/k8s-failover-manager-sql-handoff`. Use its digest with
+`--action-program /opt/k8s-failover-manager/handoff.py` and mount only the
+site inventory in the runbook ConfigMap.
+
 PXC samples standby before primary and rejects standby-only GTIDs before
 touching the client gates.
 Resolve and verify any differences through the engine's recovery procedure.
