@@ -558,12 +558,43 @@ const (
 	OperationTargetFailover = "Failover"
 )
 
+// ExternalNameAlias is a pre-existing Service delegated to one coordinated profile.
+type ExternalNameAlias struct {
+	// name identifies a Service in the FailoverService namespace.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9\-]*[a-z0-9])?$`
+	Name string `json:"name"`
+	// cluster selects the local or configured peer Kubernetes API.
+	// +kubebuilder:validation:Enum=Local;Peer
+	Cluster string `json:"cluster"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	PrimaryAddress string `json:"primaryAddress"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	FailoverAddress string `json:"failoverAddress"`
+}
+
+const AliasPeer = "Peer"
+
 // FailoverServiceSpec defines the desired state of FailoverService.
 // +kubebuilder:validation:XValidation:rule="!has(self.operation) || has(self.coordinatorClusterID)",message="operation requires a coordinator"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || !has(self.failoverActive) || !self.failoverActive",message="use operation to change the active site of a coordinated service"
 // +kubebuilder:validation:XValidation:rule="has(self.coordinatorClusterID) == has(oldSelf.coordinatorClusterID)",message="the coordination mode is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress == oldSelf.failoverCluster.failoverModeAddress)",message="coordinated service addresses are immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.aliases) || has(self.coordinatorClusterID)",message="delegated aliases require a coordinator"
+// +kubebuilder:validation:XValidation:rule="has(self.aliases) == has(oldSelf.aliases)",message="the alias publication mode is immutable"
 type FailoverServiceSpec struct {
+	// aliases replaces the generated Service with a group of existing, delegated ExternalName Services.
+	// +optional
+	// +listType=map
+	// +listMapKey=cluster
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="delegated aliases are immutable"
+	Aliases []ExternalNameAlias `json:"aliases,omitempty"`
+
 	// coordinatorClusterID enables coordinated operation requests on the named controller.
 	// Publish exactly one authoritative FailoverService, with metadata.name equal to serviceName.
 	// +optional

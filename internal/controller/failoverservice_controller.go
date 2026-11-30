@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,6 +72,10 @@ type FailoverServiceReconciler struct {
 	ConnSignaler   *connkill.Signaler
 	ActionExecutor *action.MultiExecutor
 	RemoteWatcher  *remotecluster.RemoteWatcher
+	// AliasPeer provides direct API access for delegated aliases on the other site.
+	AliasPeer interface {
+		GetClient(context.Context) (client.Client, error)
+	}
 }
 
 // RemoteSyncer is implemented by remotecluster.Syncer and test stubs.
@@ -775,9 +780,18 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 		// Backward compatibility for transitions created before address snapshotting.
 		_, targetAddress = r.getTransitionAddresses(fs, fs.Status.Transition.TargetDirection)
 	}
-	if err := r.ServiceManager.ReconcileWithAddress(ctx, fs, targetAddress); err != nil {
-		log.Error(err, "Failed to reconcile service during transition")
+	var publishErr error
+	if len(fs.Spec.Aliases) > 0 {
+		publishErr = r.reconcileAliases(ctx, fs, fs.Status.Transition.TargetDirection == directionFailover, true)
+	} else {
+		publishErr = r.ServiceManager.ReconcileWithAddress(ctx, fs, targetAddress)
+	}
+	if publishErr != nil {
+		log.Error(publishErr, "Failed to publish service during transition")
 		metrics.ReconcileErrorsTotal.WithLabelValues(fs.Name, fs.Namespace, "service").Inc()
+		if len(fs.Spec.Aliases) > 0 {
+			return r.reportAliasFailure(ctx, fs, publishErr)
+		}
 		return ctrl.Result{RequeueAfter: defaultBackoffMin}, nil
 	}
 
@@ -1589,9 +1603,13 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 			SecretName:      secretName,
 			SecretNamespace: secretNamespace,
 		}
-		reconciler.Syncer = &remotecluster.Syncer{ClientProvider: provider, ClusterID: clusterID}
-		reconciler.RemoteWatcher = &remotecluster.RemoteWatcher{ClientProvider: provider}
-		actionExecutor.WaitRemote = &action.WaitRemoteExecutor{ClientProvider: provider}
+		reconciler.AliasPeer = provider
+		disableSync, _ := strconv.ParseBool(os.Getenv("REMOTE_SYNC_DISABLED"))
+		if !disableSync {
+			reconciler.Syncer = &remotecluster.Syncer{ClientProvider: provider, ClusterID: clusterID}
+			reconciler.RemoteWatcher = &remotecluster.RemoteWatcher{ClientProvider: provider}
+			actionExecutor.WaitRemote = &action.WaitRemoteExecutor{ClientProvider: provider}
+		}
 	}
 
 	// Set up connection kill signaler

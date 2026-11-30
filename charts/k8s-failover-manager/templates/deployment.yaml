@@ -59,6 +59,8 @@ spec:
                 configMapKeyRef:
                   name: {{ include "k8s-failover-manager.fullname" . }}-config
                   key: remote-kubeconfig-namespace
+            - name: REMOTE_SYNC_DISABLED
+              value: {{ .Values.failoverConfig.disableRemoteSync | quote }}
             - name: CONTROLLER_NAMESPACE
               valueFrom:
                 fieldRef:
