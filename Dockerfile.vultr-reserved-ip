@@ -1,7 +1,8 @@
 FROM golang:1.26 AS builder
 WORKDIR /src
-COPY cmd/vultr-reserved-ip/main.go .
-RUN CGO_ENABLED=0 go build -trimpath -o /vultr-reserved-ip main.go
+COPY go.mod go.sum ./
+COPY cmd/vultr-reserved-ip ./cmd/vultr-reserved-ip
+RUN CGO_ENABLED=0 go build -trimpath -o /vultr-reserved-ip ./cmd/vultr-reserved-ip
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /vultr-reserved-ip /
