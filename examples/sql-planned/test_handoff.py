@@ -32,7 +32,7 @@ class DatabaseHandoffTests(unittest.TestCase):
         standby = MagicMock(key="fo")
         start = {"metadata": {"name": "pg-pri", "uid": "a"},
                  "spec": {"replica": {"primary": "pg-pri", "source": "pg-fo"}},
-                 "status": {"demotionToken": "previous"}}
+                 "status": {"demotionToken": "previous", "currentPrimary": "pg-pri-0"}}
         replica = {"metadata": {"name": "pg-fo", "uid": "b"},
                    "spec": {"replica": {"primary": "pg-pri", "source": "pg-pri"}}}
         writer_state = {"recovery": False, "system": "123", "position": "0/FF", "timeline": 1}
@@ -59,6 +59,45 @@ class DatabaseHandoffTests(unittest.TestCase):
 
         primary.publish_role.assert_called_once_with("postgres", {"primary": "pg-fo", "source": "pg-fo"})
         standby.publish_role.assert_not_called()
+
+    def test_pg_promotes_after_verifying_the_fresh_checkpoint(self):
+        primary = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        start = {"metadata": {"name": "pg-pri", "uid": "a"},
+                 "spec": {"replica": {"primary": "pg-pri", "source": "pg-fo"}},
+                 "status": {"demotionToken": "previous", "currentPrimary": "pg-pri-0"}}
+        replica = {"metadata": {"name": "pg-fo", "uid": "b"},
+                   "spec": {"replica": {"primary": "pg-pri", "source": "pg-pri"}}}
+        writer = {"recovery": False, "system": "123", "position": "0/FF", "timeline": 1}
+        follower = dict(writer, recovery=True)
+        token = base64.b64encode(json.dumps({
+            "latestCheckpointTimelineID": 1, "databaseSystemIdentifier": "123",
+            "latestCheckpointREDOLocation": "0/110",
+        }).encode()).decode()
+        primary.owner.return_value = {
+            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo"}},
+            "status": {"demotionToken": token},
+        }
+        standby.owner.return_value = replica
+        promoted_role = {"primary": "pg-fo", "source": "pg-pri", "promotionToken": token}
+        promoted = dict(replica, spec={"replica": promoted_role})
+
+        def read(site):
+            if site is primary:
+                return start, "pg-pri", follower if primary.publish_role.called else writer
+            if standby.publish_role.called:
+                return promoted, "pg-fo", dict(writer, timeline=2)
+            return replica, "pg-fo", follower
+
+        with (patch.object(handoff, "pg_role", side_effect=read),
+              patch.object(handoff, "pg_drain"),
+              patch.object(handoff, "wait_for", side_effect=lambda check, *_: check()),
+              patch.object(handoff, "pg_query") as query):
+            handoff.pg_handoff(primary, standby)
+
+        query.assert_called_once_with(primary, "pg-pri-0", "SELECT pg_switch_wal()")
+        primary.publish_role.assert_called_once_with("postgres", {"primary": "pg-fo", "source": "pg-fo"})
+        standby.publish_role.assert_called_once_with("postgres", promoted_role)
 
     def test_target_only_gtids_fail_pxc_preflight(self):
         primary = MagicMock(key="pri")

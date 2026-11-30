@@ -237,15 +237,17 @@ def pg_preflight(source, standby):
             "the clusters disagree on the configured PostgreSQL writer")
     require(a["spec"]["replica"]["source"] == bid and b["spec"]["replica"]["source"] == aid,
             "the reverse PostgreSQL sources are not configured")
-    return a, b, bid
+    return a, b, aid, bid
 
 
 def pg_handoff(source, standby):
-    a, b, bid = pg_preflight(source, standby)
+    a, b, aid, bid = pg_preflight(source, standby)
     pg_drain(source, standby, a["metadata"]["name"])
     a, _, source_state = pg_role(source)
     require(not source_state["recovery"], "source writer changed during drain")
     committed = lsn_number(source_state["position"])
+    # The return leg may be reading WAL from the archive without streaming.
+    pg_query(source, a["status"]["currentPrimary"], "SELECT pg_switch_wal()")
     wait_for(lambda: lsn_number(pg_role(standby)[2]["position"]) >= committed,
              "target did not reach the final flushed WAL position")
 
