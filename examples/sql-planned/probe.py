@@ -7,6 +7,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 
 
 def targets(settings):
@@ -30,10 +31,10 @@ def reachable(host, port):
     return False
 
 
-def check_gates(config, expected):
+def check_gates(engine, config, expected, host=None):
     if expected not in ("open", "closed"):
         raise RuntimeError("invalid expected admission state")
-    probes = list(targets(config["gates"]))
+    probes = list(targets([{"host": host, "port": 5432}] if host and engine == "postgres" else config["gates"]))
     if not probes or not reachable(*next(targets([config["control"]]))):
         raise RuntimeError("admission probe cannot reach its independent control endpoint")
     for host, port in probes:
@@ -42,7 +43,7 @@ def check_gates(config, expected):
     print(expected)
 
 
-def check_writer(engine, config, marker):
+def check_writer(engine, config, marker, instance=None):
     if not re.fullmatch(r"[a-f0-9]{32}", marker):
         raise RuntimeError("invalid witness marker")
     database = config["database"]
@@ -54,6 +55,12 @@ def check_writer(engine, config, marker):
     ca_file = "/db-trust/ca.crt"
     statement = f"UPDATE k8sfm_handoff_witness SET marker='{marker}' WHERE id=1;"
     statement += "SELECT marker FROM k8sfm_handoff_witness WHERE id=1;"
+    if engine == "postgres":
+        if not instance or not re.fullmatch(r"[a-z0-9-]+", instance):
+            raise RuntimeError("invalid writer instance")
+        writer = f"current_setting('cluster_name')='{instance}' AND NOT pg_is_in_recovery()"
+        statement = f"UPDATE k8sfm_handoff_witness SET marker='{marker}' WHERE id=1 AND {writer};"
+        statement += f"SELECT marker FROM k8sfm_handoff_witness WHERE id=1 AND {writer};"
     aliases = list(targets(config["writers"]))
     if len(aliases) != (2 if engine == "postgres" else 1):
         raise RuntimeError("incomplete writer alias inventory")
@@ -61,7 +68,7 @@ def check_writer(engine, config, marker):
         env = dict(os.environ)
         if engine == "postgres":
             env.update(PGPASSWORD=password, PGSSLMODE="verify-full", PGSSLROOTCERT=ca_file,
-                       PGCONNECT_TIMEOUT="5", PGOPTIONS="-c statement_timeout=10000")
+                       PGCONNECT_TIMEOUT="4")
             args = ["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-h", host, "-p", str(port),
                     "-U", username, "-d", database, "-c", statement]
         else:
@@ -69,21 +76,29 @@ def check_writer(engine, config, marker):
             args = ["mysql", "--no-defaults", "--batch", "--skip-column-names", "--connect-timeout=5",
                     "--ssl-mode=VERIFY_IDENTITY", f"--ssl-ca={ca_file}", "-h", host, "-P", str(port),
                     "-u", username, database, "-e", statement]
-        result = subprocess.run(args, text=True, capture_output=True, env=env, check=False, timeout=14)
-        if result.returncode or result.stdout.strip() != marker:
+        for attempt in range(4):
+            try:
+                result = subprocess.run(args, text=True, capture_output=True, env=env, check=False, timeout=7)
+                if not result.returncode and result.stdout.strip() == marker:
+                    break
+            except subprocess.TimeoutExpired:
+                pass
+            if attempt < 3:
+                time.sleep(1)
+        else:
             raise RuntimeError(f"{host}:{port} failed its TLS identity or write check")
     print(marker)
 
 
 def main():
-    engine, action, value = sys.argv[1:]
+    engine, action, value, *rest = sys.argv[1:]
     if engine not in ("postgres", "pxc"):
         raise RuntimeError("invalid SQL engine")
     config = json.loads(Path("/probes/endpoints.json").read_text())[engine]
     if action == "gates":
-        check_gates(config, value)
+        check_gates(engine, config, value, *rest)
     elif action == "writer":
-        check_writer(engine, config, value)
+        check_writer(engine, config, value, *rest)
     else:
         raise RuntimeError("invalid SQL check")
 

@@ -52,7 +52,7 @@ inventory has keys `pri` and `fo` with the fields below.
 | --- | --- |
 | Site | `namespaceUID` for the database namespace |
 | Per engine | `instance`, `roleValues`, `helmRelease`, `gatePolicies`, `gateProbe`, `writerProbe`, `witnessDatabase` |
-| PostgreSQL | `pooler` |
+| PostgreSQL | `pooler`, `meshGateHosts` for the pooled and direct exported Services |
 | PXC | `channel`, `replicaChannel` with site-specific TLS-verified upstreams, `preserveUsers` |
 
 Each gate entry carries its Cilium policy `name` and complete `closed` and
@@ -60,6 +60,10 @@ Each gate entry carries its Cilium policy `name` and complete `closed` and
 the probe Pods at `/probes`. The ordinary gate probe uses every relevant
 direct and proxy target from `gates` and first verifies an independent
 `control` endpoint stays reachable. All endpoints use `host` and `port`.
+The PostgreSQL probe uses this image's packaged script and psql. Run its
+ordinary probe with `gateProbeNamespace` set to the application-side
+namespace. Both sites check the destination's exported pooled and direct
+Services, including after the old pooler Pods are replaced.
 The scoped writer probe uses the `writers` list and the witness
 `database`. Mount the client trust chain at `/db-trust/ca.crt` and supply
 its scoped `SQL_PROBE_USER` and `SQL_PROBE_PASSWORD`. The writer probe
@@ -86,9 +90,9 @@ site inventory in the runbook ConfigMap.
 PXC samples standby before primary and rejects standby-only GTIDs before
 touching the client gates.
 Resolve and verify any differences through the engine's recovery procedure.
-Run `handoff.py pxc preflight` with the mounted inventory and standard
+Run `handoff.py <engine> preflight` with the mounted inventory and standard
 source and target variables to verify API identity, delegation, engine roles,
-and GTID compatibility without changing either site.
+and replication position without changing either site.
 During handoff the source is made read-only, the receiver catches up, and
 the source replica role is persisted before promotion. Both sides remain
 fenced during the brief reciprocal replication configuration. The action

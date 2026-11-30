@@ -86,11 +86,10 @@ class Site:
         writing = {"extraSpec": {"replica": role}} if engine == "postgres" else {"pxc": {"replicationChannels": role}}
         require("values.yaml" in values.get("data", {}), "delegated role values key is missing")
         self.change("configmap", values, "/data/values.yaml", json.dumps(writing))
-        if engine == "pxc":
-            # Older helm-controllers do not watch HelmRelease valuesFrom sources.
-            release = self.config[engine]["helmRelease"]
-            self.kubectl("annotate", "helmreleases.helm.toolkit.fluxcd.io", release,
-                         f"reconcile.fluxcd.io/requestedAt={uuid4().hex}", "--overwrite")
+        # Older helm-controllers do not watch HelmRelease valuesFrom sources.
+        release = self.config[engine]["helmRelease"]
+        self.kubectl("annotate", "helmreleases.helm.toolkit.fluxcd.io", release,
+                     f"reconcile.fluxcd.io/requestedAt={uuid4().hex}", "--overwrite")
 
     def set_gate(self, engine, state):
         policies = self.config[engine]["gatePolicies"]
@@ -122,7 +121,8 @@ class Site:
         if native:
             result = self.kubectl("exec", f"pod/{probe}", "--", *native, "write", operation, instance, timeout=75)
         else:
-            result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py", engine, "writer", operation, timeout=75)
+            result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py",
+                                  engine, "writer", operation, instance, timeout=75)
         require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
 
 
@@ -144,6 +144,9 @@ def verify_admission(site, peer, engine, expected):
     site.guard_gates(engine, expected)
     if engine == "pxc":
         peer.guard_gates(engine, expected, host=site.config["pxc"]["meshGateHost"])
+    if engine == "postgres":
+        for host in site.config[engine]["meshGateHosts"]:
+            peer.guard_gates(engine, expected, host=host)
     return True
 
 
@@ -176,11 +179,14 @@ def lsn_number(value):
     return (int(hi, 16) << 32) + int(low, 16)
 
 
-def disconnect_proxy(site, selector):
+def disconnect_proxy(site, selector, deployment=None):
     old = site.get("pods", None, "-l", selector)["items"]
     require(old, f"no proxy instances to drain for {selector}")
-    for pod in old:
-        site.kubectl("delete", "pod", pod["metadata"]["name"], "--wait=false")
+    if deployment:
+        site.kubectl("rollout", "restart", f"deployment/{deployment}")
+    else:
+        for pod in old:
+            site.kubectl("delete", "pod", pod["metadata"]["name"], "--wait=false")
     old_uids = {pod["metadata"]["uid"] for pod in old}
 
     def replaced():
@@ -190,33 +196,44 @@ def disconnect_proxy(site, selector):
     wait_for(replaced, f"old connections remain on {selector}")
 
 
-def pg_drain(site, cluster):
+def pg_drain(site, peer, cluster):
     pooler = site.config["postgres"]["pooler"]
     site.get("poolers.postgresql.cnpg.io", pooler)
-    disconnect_proxy(site, f"cnpg.io/poolerName={pooler}")
+    disconnect_proxy(site, f"cnpg.io/poolerName={pooler}", deployment=pooler)
+    wait_for(lambda: verify_admission(site, peer, "postgres", "closed"),
+             "former writer admission changed after pooler replacement")
     pods = site.get("pods", None, "-l", f"cnpg.io/cluster={cluster},cnpg.io/podRole=instance")
     instances = [pod["metadata"]["name"] for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")]
     require(instances, f"no PostgreSQL members found at {site.key}")
     for instance in instances:
         app_sessions = "backend_type='client backend' AND client_addr IS NOT NULL AND pid<>pg_backend_pid()"
         pg_query(site, instance, f"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE {app_sessions}")
-        status = pg_query(site, instance, f"""
+        remaining = f"""
           SELECT (SELECT count(*) FROM pg_stat_activity WHERE {app_sessions})
             + (SELECT count(*) FROM pg_prepared_xacts)
-        """)
-        require(status == "0", f"client sessions or prepared transactions remain on {instance}")
+        """
+        wait_for(lambda: pg_query(site, instance, remaining) == "0",
+                 f"client sessions or prepared transactions remain on {instance}", timeout=20)
 
 
-def pg_handoff(source, standby):
-    a, aid, source_state = pg_role(source)
+def pg_preflight(source, standby):
     b, bid, standby_state = pg_role(standby)
+    a, aid, source_state = pg_role(source)
     require(not source_state["recovery"] and standby_state["recovery"]
             and source_state["system"] == standby_state["system"], "unexpected initial PostgreSQL role or system ID")
+    require(source_state["timeline"] == standby_state["timeline"]
+            and lsn_number(standby_state["position"]) <= lsn_number(source_state["position"]),
+            "PostgreSQL replica position is outside the current writer timeline")
     require(a["spec"]["replica"]["primary"] == b["spec"]["replica"]["primary"] == aid,
             "the clusters disagree on the configured PostgreSQL writer")
     require(a["spec"]["replica"]["source"] == bid and b["spec"]["replica"]["source"] == aid,
             "the reverse PostgreSQL sources are not configured")
-    pg_drain(source, a["metadata"]["name"])
+    return a, b, bid
+
+
+def pg_handoff(source, standby):
+    a, b, bid = pg_preflight(source, standby)
+    pg_drain(source, standby, a["metadata"]["name"])
     a, _, source_state = pg_role(source)
     require(not source_state["recovery"], "source writer changed during drain")
     committed = lsn_number(source_state["position"])
@@ -423,13 +440,12 @@ def verify_reverse_replay(engine, source, target, marker):
     require(IDENTIFIER.fullmatch(database) and database == source.config[engine]["witnessDatabase"],
             "sites disagree on the disposable witness database")
     read = "SELECT marker FROM k8sfm_handoff_witness WHERE id=1"
-    write = f"UPDATE k8sfm_handoff_witness SET marker='{marker}' WHERE id=1"
     if engine == "postgres":
         live, _, current = pg_role(target)
         require(not current["recovery"], "target is no longer writable")
         primary = live["status"]["currentPrimary"]
-        pg_query(target, primary, write, database)
-        require(pg_query(target, primary, read, database) == marker, "PostgreSQL witness write failed")
+        require(pg_query(target, primary, read, database) == marker,
+                "PostgreSQL writer did not commit the client witness")
         pg_query(target, primary, "SELECT pg_switch_wal()")
 
         def replayed():
@@ -491,18 +507,18 @@ def run_handoff(engine, phase, source, target):
         site.check_identity()
         site.values(engine)
 
-    if engine == "pxc" and phase in ("preflight", "handoff"):
+    if phase in ("preflight", "handoff"):
         for site in (source, target):
             release = site.config[engine]["helmRelease"]
             require(site.kubectl("auth", "can-i", "patch", f"helmreleases.helm.toolkit.fluxcd.io/{release}") == "yes",
                     f"{site.key} cannot request the delegated HelmRelease reconciliation")
 
-    if phase == "preflight" and engine == "pxc":
-        pxc_preflight(source, target)
-        print("PXC API identity, role delegation, Galera state and initial GTID checks passed.")
+    preflight = pxc_preflight if engine == "pxc" else pg_preflight
+    if phase == "preflight":
+        preflight(source, target)
+        print(f"{engine} API identity, role delegation, and initial replication checks passed")
     elif phase == "handoff":
-        if engine == "pxc":
-            pxc_preflight(source, target)
+        preflight(source, target)
         for site, peer in ((target, source), (source, target)):
             site.set_gate(engine, "closed")
             wait_for(lambda: verify_admission(site, peer, engine, "closed"), "client gate did not close")
