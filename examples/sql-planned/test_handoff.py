@@ -79,7 +79,7 @@ class DatabaseHandoffTests(unittest.TestCase):
         self.assertEqual(query.call_args, call(site, "pxc-0", "SET SESSION wsrep_on=OFF; XA RECOVER"))
 
     def test_pxc_persists_source_fence_before_promoting(self):
-        source = MagicMock(key="pri")
+        source = MagicMock(key="pri", config={"pxc": {"meshGateHost": "mysql-pri.db.svc.clusterset.local"}})
         standby = MagicMock(key="fo")
         operations = MagicMock()
         operations.attach_mock(source, "source")
@@ -105,6 +105,8 @@ class DatabaseHandoffTests(unittest.TestCase):
             handoff.pxc_handoff(source, standby)
 
         self.assertEqual(operations.mock_calls, [
+            call.source.guard_gates("pxc", "closed"),
+            call.standby.guard_gates("pxc", "closed", host="mysql-pri.db.svc.clusterset.local"),
             call.source.publish_role("pxc", ["follow"]),
             call.standby.publish_role("pxc", ["write"]),
         ])
