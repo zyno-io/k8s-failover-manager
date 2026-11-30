@@ -1547,13 +1547,9 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 	}
 
 	secretName := os.Getenv("REMOTE_KUBECONFIG_SECRET")
-	if secretName == "" {
-		return nil, fmt.Errorf("REMOTE_KUBECONFIG_SECRET is required")
-	}
-
 	secretNamespace := os.Getenv("REMOTE_KUBECONFIG_NAMESPACE")
-	if secretNamespace == "" {
-		return nil, fmt.Errorf("REMOTE_KUBECONFIG_NAMESPACE is required")
+	if (secretName == "") != (secretNamespace == "") {
+		return nil, fmt.Errorf("configure REMOTE_KUBECONFIG_SECRET and REMOTE_KUBECONFIG_NAMESPACE together")
 	}
 
 	controllerNamespace := os.Getenv("CONTROLLER_NAMESPACE")
@@ -1568,13 +1564,6 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 
 	waitReadyExec := &action.WaitReadyExecutor{Client: c}
 
-	provider := &remotecluster.ClientProvider{
-		LocalClient:     c,
-		Scheme:          scheme,
-		SecretName:      secretName,
-		SecretNamespace: secretNamespace,
-	}
-
 	actionExecutor := &action.MultiExecutor{
 		HTTP: &action.HTTPExecutor{},
 		Job:  &action.JobExecutor{Client: c},
@@ -1583,18 +1572,6 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 			WaitReady: waitReadyExec,
 		},
 		WaitReady: waitReadyExec,
-		WaitRemote: &action.WaitRemoteExecutor{
-			ClientProvider: provider,
-		},
-	}
-
-	syncer := &remotecluster.Syncer{
-		ClientProvider: provider,
-		ClusterID:      clusterID,
-	}
-
-	remoteWatcher := &remotecluster.RemoteWatcher{
-		ClientProvider: provider,
 	}
 
 	reconciler := &FailoverServiceReconciler{
@@ -1603,9 +1580,18 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 		ClusterRole:    clusterRole,
 		ClusterID:      clusterID,
 		ServiceManager: svcMgr,
-		Syncer:         syncer,
 		ActionExecutor: actionExecutor,
-		RemoteWatcher:  remoteWatcher,
+	}
+	if secretName != "" {
+		provider := &remotecluster.ClientProvider{
+			LocalClient:     c,
+			Scheme:          scheme,
+			SecretName:      secretName,
+			SecretNamespace: secretNamespace,
+		}
+		reconciler.Syncer = &remotecluster.Syncer{ClientProvider: provider, ClusterID: clusterID}
+		reconciler.RemoteWatcher = &remotecluster.RemoteWatcher{ClientProvider: provider}
+		actionExecutor.WaitRemote = &action.WaitRemoteExecutor{ClientProvider: provider}
 	}
 
 	// Set up connection kill signaler

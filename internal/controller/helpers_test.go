@@ -777,6 +777,21 @@ func TestNewReconcilerFromEnv_RequiresRemoteNamespace(t *testing.T) {
 	}
 }
 
+func TestNewReconcilerFromEnv_LocalCoordinator(t *testing.T) {
+	t.Setenv("CLUSTER_ROLE", "primary")
+	t.Setenv("CLUSTER_ID", "test-cluster")
+	t.Setenv("REMOTE_KUBECONFIG_SECRET", "")
+	t.Setenv("REMOTE_KUBECONFIG_NAMESPACE", "")
+
+	r, err := NewReconcilerFromEnv(nil, testScheme())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.Syncer != nil || r.RemoteWatcher != nil || r.ActionExecutor.WaitRemote != nil {
+		t.Fatal("controller without a remote kubeconfig enabled remote coordination")
+	}
+}
+
 func TestNewReconcilerFromEnv_Defaults(t *testing.T) {
 	t.Setenv("CLUSTER_ROLE", "")
 	t.Setenv("CLUSTER_ID", "test-cluster")

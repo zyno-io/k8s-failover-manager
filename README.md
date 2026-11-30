@@ -97,8 +97,8 @@ The controller is configured via a ConfigMap named `<release-name>-config` in th
 |---|---|---|
 | `cluster-role` | `primary` or `failover` | Yes |
 | `cluster-id` | Unique identifier for this cluster (e.g. `us-east-1`) | Yes |
-| `remote-kubeconfig-secret` | Name of a Secret containing the remote cluster's kubeconfig | Yes |
-| `remote-kubeconfig-namespace` | Namespace of the remote kubeconfig Secret | Yes |
+| `remote-kubeconfig-secret` | Name of a Secret containing the remote cluster's kubeconfig | For peer sync |
+| `remote-kubeconfig-namespace` | Namespace of the remote kubeconfig Secret | For peer sync |
 
 Example:
 

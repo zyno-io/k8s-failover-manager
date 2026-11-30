@@ -4,7 +4,7 @@ failoverConfig:
   clusterRole: primary
   # clusterId is a unique identifier for this cluster (e.g. "us-east-1"). Required.
   clusterId: ""
-  # remoteKubeconfigSecret is the name of a Secret containing the remote cluster's kubeconfig. Required.
+  # remoteKubeconfigSecret is the name of a Secret for optional legacy peer synchronization.
   remoteKubeconfigSecret: ""
   # remoteKubeconfigNamespace is the namespace of the remote kubeconfig Secret. Required.
   remoteKubeconfigNamespace: ""

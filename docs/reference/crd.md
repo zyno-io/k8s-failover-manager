@@ -251,8 +251,11 @@ spec:
 
 Set `spec.coordinatorClusterID` to the designated controller's cluster ID on
 a new `FailoverService` whose name matches its managed Service. Configure the
-handoff hooks for that controller's role. Use one authoritative resource per
-service, even when the action Jobs contact services in both clusters.
+handoff hooks for that controller's role. The coordinator can run without a
+peer kubeconfig. It owns the local DNS alias. If clients use an alias in
+another cluster, coordinate its publication through the operation profile.
+Use one authoritative resource per service, even when the action Jobs
+contact services in both clusters.
 The controller initially publishes the primary address. Verify the actual
 primary and keep both site addresses stable before enrolling a service.
 
