@@ -187,6 +187,19 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 		},
 	}
 
+	if spec.RunAsUser != nil {
+		pod := &job.Spec.Template.Spec
+		pod.SecurityContext = &corev1.PodSecurityContext{
+			RunAsNonRoot:   new(true),
+			RunAsUser:      spec.RunAsUser,
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}
+		pod.Containers[0].SecurityContext = &corev1.SecurityContext{
+			AllowPrivilegeEscalation: new(false),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		}
+	}
+
 	return job
 }
 

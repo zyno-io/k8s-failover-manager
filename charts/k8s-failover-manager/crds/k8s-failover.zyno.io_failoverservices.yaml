@@ -346,6 +346,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -744,6 +751,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1150,6 +1164,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1548,6 +1569,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2031,6 +2059,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2429,6 +2464,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2835,6 +2877,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -3233,6 +3282,13 @@ spec:
                                     such as scoped mesh access.
                                   maxProperties: 16
                                   type: object
+                                runAsUser:
+                                  description: |-
+                                    runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                                    The image and command must support the chosen non-root UID.
+                                  format: int64
+                                  minimum: 1
+                                  type: integer
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.

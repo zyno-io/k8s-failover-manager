@@ -157,6 +157,12 @@ type JobAction struct {
 	// +optional
 	AutomountServiceAccountToken *bool `json:"automountServiceAccountToken,omitempty"`
 
+	// runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+	// The image and command must support the chosen non-root UID.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	RunAsUser *int64 `json:"runAsUser,omitempty"`
+
 	// activeDeadlineSeconds is the Job timeout. Defaults to 300.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
