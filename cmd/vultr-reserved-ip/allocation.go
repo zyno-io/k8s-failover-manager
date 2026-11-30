@@ -72,7 +72,7 @@ func (a api) findAllocation(ctx context.Context, t target) (reservation, error) 
 			return reservation{}, err
 		}
 		if result.ReservedIPs == nil {
-			return reservation{}, errors.New("Vultr response omitted reserved_ips")
+			return reservation{}, errors.New("reservation list response omitted reserved_ips")
 		}
 		for _, r := range result.ReservedIPs {
 			if r.Label != t.Allocation.Label {
@@ -91,7 +91,7 @@ func (a api) findAllocation(ctx context.Context, t target) (reservation, error) 
 			return match, nil
 		}
 	}
-	return reservation{}, errors.New("Vultr reservation inventory repeated a pagination cursor")
+	return reservation{}, errors.New("reservation inventory repeated a pagination cursor")
 }
 
 type allocationClaim func(context.Context, target) error
@@ -140,7 +140,7 @@ func (a api) resolveAllocation(ctx context.Context, t target, claim allocationCl
 		}
 		select {
 		case <-ctx.Done():
-			return reservation{}, errors.Join(createErr, errors.New("Vultr allocation was not verified"), ctx.Err())
+			return reservation{}, errors.Join(createErr, errors.New("reserved IP allocation was not verified"), ctx.Err())
 		case <-ticker.C:
 		}
 	}
