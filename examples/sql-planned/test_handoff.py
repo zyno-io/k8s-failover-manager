@@ -112,7 +112,8 @@ class DatabaseHandoffTests(unittest.TestCase):
         with (patch.object(handoff, "pg_role", side_effect=[
             (new, "pg-fo", writer),
             (old, "pg-pri", replica),
-            (old, "pg-pri", dict(replica, timeline=2)),
+            (new, "pg-fo", dict(writer, timeline=3)),
+            (old, "pg-pri", dict(replica, timeline=3)),
         ]),
               patch.object(handoff, "pg_query", side_effect=[marker, "", "", marker, ""]) as query,
               patch.object(handoff, "wait_for", side_effect=lambda check, *_: self.assertTrue(check()))):

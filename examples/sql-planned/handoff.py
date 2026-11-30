@@ -466,12 +466,17 @@ def verify_reverse_replay(engine, source, target, marker):
             if not (state["recovery"] and state["system"] == current["system"]
                     and pg_query(source, instance, read, database) == marker):
                 return False
-            if state["timeline"] == current["timeline"]:
+            # CNPG can finish its internal rolling update by moving the writer
+            # to a different member, which creates another timeline.
+            _, _, writer = pg_role(target)
+            if writer["recovery"] or writer["system"] != current["system"]:
+                return False
+            if state["timeline"] == writer["timeline"]:
                 return True
             # PostgreSQL can replay the new timeline before updating the
             # checkpoint used by the next planned operation's preflight.
             pg_query(source, instance, "CHECKPOINT")
-            return pg_role(source)[2]["timeline"] == current["timeline"]
+            return pg_role(source)[2]["timeline"] == writer["timeline"]
 
     else:
         writer = pxc_members(target, target.owner("pxc"))[0]
