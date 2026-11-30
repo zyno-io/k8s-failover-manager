@@ -67,11 +67,21 @@ needs the corresponding psql or mysql client. It verifies TLS and writes
 the given marker through each alias before printing that marker.
 Version the probe inventory with the profile.
 
+Set `writerProbeCommand` to an explicit executable and arguments when
+the writer probe uses a native SQL client container. The action appends
+`write <marker> <target-instance>`. The probe must TLS-verify the alias,
+confirm the selected instance, and print the committed marker.
+
 Use `profile.py --engine postgres` or `--engine pxc` with a pinned image
 containing kubectl and Python 3.10 or later. Submit a planned request with the current
 `status.operationToken`. A failed gate holds the operation. Establish the
 current engine roles and client admission before repairing a partial
 handoff.
+
+The default-branch image workflow publishes
+`ghcr.io/zyno-io/k8s-failover-manager-sql-handoff`. Use its digest with
+`--action-program /opt/k8s-failover-manager/handoff.py` and mount only the
+site inventory in the runbook ConfigMap.
 
 PXC samples standby before primary and rejects standby-only GTIDs before
 touching the client gates.

@@ -7,6 +7,15 @@ import handoff
 
 
 class DatabaseHandoffTests(unittest.TestCase):
+    def test_native_writer_probe_receives_the_expected_instance(self):
+        mod = handoff.Site("fo", {"pxc": {"writerProbe": "my-probe",
+                          "writerProbeCommand": ["/bin/bash", "/probes/mysql-witness"]}})
+        marker = "a" * 32
+        with patch.object(handoff.Site, "kubectl", return_value=marker) as cli:
+            mod.app_writes("pxc", marker, "my-pxc")
+        cli.assert_called_once_with("exec", "pod/my-probe", "--", "/bin/bash", "/probes/mysql-witness",
+                                    "write", marker, "my-pxc", timeout=75)
+
     def test_unexpected_pg_token_does_not_promote_target(self):
         primary = MagicMock(key="pri")
         standby = MagicMock(key="fo")

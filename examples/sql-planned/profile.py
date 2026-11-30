@@ -29,7 +29,7 @@ def render(args):
                 "retryIntervalSeconds": 3,
                 "job": {
                     "image": args.image,
-                    "command": ["python3", "-u", "/runbook/handoff.py", args.engine, name],
+                    "command": ["python3", "-u", args.action_program, args.engine, name],
                     "env": [{"name": "SOURCE", "value": source}, {"name": "TARGET", "value": target}],
                     "serviceAccountName": args.service_account,
                     "automountServiceAccountToken": True,
@@ -76,6 +76,7 @@ if __name__ == "__main__":
     parser.add_argument("--pxc-peer-primary-address", help="Primary destination for the peer alias when it uses local DNS")
     parser.add_argument("--coordinator", required=True)
     parser.add_argument("--image", required=True, help="Pinned image containing kubectl and Python 3.10 or later")
+    parser.add_argument("--action-program", default="/runbook/handoff.py", help="Absolute path of the handoff program in the Job")
     parser.add_argument("--runbook", required=True, help="Immutable ConfigMap with handoff.py and sites.json")
     parser.add_argument("--credentials", required=True, help="Secret with the scoped primary kubeconfig")
     parser.add_argument("--service-account", default="sql-handoff", help="Scoped standby Job service account")
