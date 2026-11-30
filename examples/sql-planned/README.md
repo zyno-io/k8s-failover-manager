@@ -14,12 +14,12 @@ paths and reverse replication before opening application admission.
 
 ## Site enrollment
 
-- Put two TLS-verified, narrowly scoped kubeconfigs in a mounted Secret
-  as `pri` and `fo`. They need direct API access independent of the databases
-  and Warpgate. The action never uses an exec plugin or depends on a local
-  kubeconfig context. The kubeconfig identities must be able to read the
-  database resources, run commands in the named probes and database pods,
-  replace the selected proxies, and update only the delegated resources.
+- Mount the primary site's rotating scoped kubeconfig as `kubeconfig` in
+  the credential Secret. Verify direct API access independent of the
+  databases and Warpgate. The standby Job uses its projected ServiceAccount
+  token and the local Kubernetes CA. Each identity needs permissions for
+  the named database resources, probes and role delegates, and for
+  disconnecting the selected proxies.
 - Add `k8s-failover.zyno.io/alias-owner` to each existing alias and arrange
   for the GitOps owner to preserve the live ExternalName value.
 - Supply dedicated ConfigMaps for Helm values defining just the CNPG

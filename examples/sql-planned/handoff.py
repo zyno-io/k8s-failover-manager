@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 import subprocess
 import sys
@@ -29,9 +30,10 @@ class CommandFailed(RuntimeError):
 class Site:
     key: str
     config: dict
+    kubeconfig: str = ""
 
     def kubectl(self, *args, timeout=30):
-        command = ["kubectl", f"--kubeconfig=/access/{self.key}", "-n", NS, *args]
+        command = ["kubectl", f"--kubeconfig={self.kubeconfig}", "-n", NS, *args]
         result = subprocess.run(command, text=True, capture_output=True, timeout=timeout, check=False)
         if result.returncode:
             raise CommandFailed(f"{self.key} {' '.join(args[:2])}: {result.stderr.strip()}")
@@ -409,14 +411,43 @@ def verify_reverse_replay(engine, source, target, marker):
     wait_for(replayed, f"{engine} former writer did not replay a committed witness")
 
 
+def save_local_kubeconfig(path):
+    service_account = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+    host = os.environ["KUBERNETES_SERVICE_HOST"]
+    port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS", "443")
+    if ":" in host:
+        host = f"[{host}]"
+    config = {
+        "apiVersion": "v1",
+        "kind": "Config",
+        "clusters": [{"name": "standby", "cluster": {
+            "server": f"https://{host}:{port}",
+            "certificate-authority": str(service_account / "ca.crt"),
+        }}],
+        "users": [{"name": "job", "user": {"tokenFile": str(service_account / "token")}}],
+        "contexts": [{"name": "standby", "context": {"cluster": "standby", "user": "job"}}],
+        "current-context": "standby",
+    }
+    path.write_text(json.dumps(config))
+
+
 def main():
     engine, phase = sys.argv[1:]
     require(engine in ("postgres", "pxc"), "invalid SQL profile")
-    topology = json.loads(Path("/runbook/sites.json").read_text())
+    inventory = json.loads(Path("/runbook/sites.json").read_text())
     source_key, target_key = os.environ["SOURCE"], os.environ["TARGET"]
     require({source_key, target_key} == {"pri", "fo"}, "unknown site pair")
-    source = Site(source_key, topology[source_key])
-    target = Site(target_key, topology[target_key])
+    with TemporaryDirectory(prefix="sql-handoff-") as directory:
+        local_config = Path(directory) / "standby"
+        save_local_kubeconfig(local_config)
+        sites = {
+            "pri": Site("pri", inventory["pri"], "/access/kubeconfig"),
+            "fo": Site("fo", inventory["fo"], str(local_config)),
+        }
+        run_handoff(engine, phase, sites[source_key], sites[target_key])
+
+
+def run_handoff(engine, phase, source, target):
     for site in (source, target):
         site.check_identity()
         site.values(engine)

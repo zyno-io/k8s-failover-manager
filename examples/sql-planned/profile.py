@@ -29,7 +29,9 @@ def render(args):
                     "image": args.image,
                     "command": ["python3", "-u", "/runbook/handoff.py", args.engine, name],
                     "env": [{"name": "SOURCE", "value": source}, {"name": "TARGET", "value": target}],
-                    "automountServiceAccountToken": False,
+                    "serviceAccountName": args.service_account,
+                    "automountServiceAccountToken": True,
+                    "runAsUser": 65532,
                     "activeDeadlineSeconds": 1800,
                     "podLabels": {"s24.dev/trusted-mesh-access": "true", "app": "sql-handoff"},
                     "fileMounts": [
@@ -70,5 +72,6 @@ if __name__ == "__main__":
     parser.add_argument("--coordinator", required=True)
     parser.add_argument("--image", required=True, help="Pinned image containing kubectl and Python 3.10 or later")
     parser.add_argument("--runbook", required=True, help="Immutable ConfigMap with handoff.py and sites.json")
-    parser.add_argument("--credentials", required=True, help="Secret with scoped primary and standby kubeconfigs")
+    parser.add_argument("--credentials", required=True, help="Secret with the scoped primary kubeconfig")
+    parser.add_argument("--service-account", default="sql-handoff", help="Scoped standby Job service account")
     print(json.dumps(render(parser.parse_args()), indent=2))
