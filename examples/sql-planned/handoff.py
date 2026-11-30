@@ -325,7 +325,11 @@ def pxc_drain(site, instances):
           SELECT (SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE {selection})
             + (SELECT COUNT(*) FROM information_schema.INNODB_TRX);
         """)
-        require(counts == "0" and not pxc_query(site, member, "XA RECOVER"), f"unsettled SQL work on {member}")
+        require(counts == "0", f"unsettled SQL work on {member}")
+        # PXC rejects XA RECOVER when wsrep is enabled for the session.
+        # Disable it on this disposable connection only to inspect local XA state.
+        prepared = pxc_query(site, member, "SET SESSION wsrep_on=OFF; XA RECOVER")
+        require(not prepared, f"prepared XA transactions on {member}")
 
 
 def pxc_preflight(source, standby):
