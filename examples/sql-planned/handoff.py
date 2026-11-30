@@ -86,6 +86,11 @@ class Site:
         writing = {"extraSpec": {"replica": role}} if engine == "postgres" else {"pxc": {"replicationChannels": role}}
         require("values.yaml" in values.get("data", {}), "delegated role values key is missing")
         self.change("configmap", values, "/data/values.yaml", json.dumps(writing))
+        if engine == "pxc":
+            # Older helm-controllers do not watch HelmRelease valuesFrom sources.
+            release = self.config[engine]["helmRelease"]
+            self.kubectl("annotate", "helmreleases.helm.toolkit.fluxcd.io", release,
+                         f"reconcile.fluxcd.io/requestedAt={uuid4().hex}", "--overwrite")
 
     def set_gate(self, engine, state):
         policies = self.config[engine]["gatePolicies"]
@@ -258,7 +263,7 @@ def pxc_members(site, obj):
     return members
 
 
-def pxc_state(site, member):
+def pxc_state(site, member, *, require_super_readonly=False):
     result = pxc_query(site, member, """
       SELECT CONCAT_WS('|', @@global.read_only, @@global.super_read_only, REPLACE(@@global.gtid_executed, CHAR(10), ''));
       SHOW GLOBAL STATUS WHERE Variable_name IN ('wsrep_cluster_status','wsrep_local_state_comment');
@@ -268,6 +273,8 @@ def pxc_state(site, member):
     require(status.get("wsrep_cluster_status") == "Primary" and status.get("wsrep_local_state_comment") == "Synced",
             f"{member} has not joined the primary Galera component")
     require(GTID.fullmatch(gtid), "invalid or empty executed GTID set")
+    require(not require_super_readonly or super_readonly == "1",
+            f"{member} lost its super-read-only fence")
     return readonly == "1" or super_readonly == "1", gtid
 
 
@@ -356,15 +363,26 @@ def pxc_handoff(source, standby):
     instance = a["metadata"]["name"]
     disconnect_proxy(source, f"app.kubernetes.io/instance={instance},app.kubernetes.io/component=haproxy")
     pxc_drain(source, source_members)
+
+    # First persist the replica role. While the operator still considers this
+    # cluster a writer, it can undo a live read-only setting. Both sites have
+    # closed client gates and the destination keeps replaying during this step.
+    source.publish_role("pxc", reverse)
+    wait_for(lambda: pxc_channels_match(source, reverse)
+             and all(pxc_state(source, pod)[0] for pod in source_members),
+             "former writer did not rejoin read-only")
     for member in source_members:
         pxc_query(source, member, "SET GLOBAL super_read_only=ON")
-    final = [pxc_state(source, member)[1] for member in source_members]
-    require(all(pxc_state(source, member)[0] for member in source_members),
-            "source did not become read-only before promotion")
+    pxc_drain(source, source_members)
+    final = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
+    print("Former writer is a replica and the final GTID barrier is recorded")
 
     def all_caught_up():
-        target_sets = [pxc_state(standby, member)[1] for member in standby_members]
-        for member, target_set in zip(standby_members, target_sets, strict=True):
+        current = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
+        require(current == final, "former writer GTIDs changed after the final fence")
+        for member in standby_members:
+            readonly, target_set = pxc_state(standby, member)
+            require(readonly, f"{member} became writable before promotion")
             for source_set in final:
                 forward, backward = pxc_query(standby, member, f"""
                   SELECT GTID_SUBSET('{source_set}','{target_set}'), GTID_SUBSET('{target_set}','{source_set}')
@@ -372,18 +390,12 @@ def pxc_handoff(source, standby):
                 require(backward == "1", f"unexplained target-only GTIDs at {member}")
                 if forward != "1":
                     return False
+        current = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
+        require(current == final, "former writer GTIDs changed during the replay check")
         return True
 
     wait_for(all_caught_up, "standby missed the final source GTID set")
-    # Persist the old writer's read-only role before promoting. A process
-    # restart between role changes must preserve the desired replica role.
-    source.publish_role("pxc", reverse)
-    wait_for(lambda: pxc_channels_match(source, reverse)
-             and all(pxc_state(source, pod)[0] for pod in source_members),
-             "former writer did not rejoin read-only")
-    require(all(pxc_state(source, pod)[1] == position for pod, position in zip(source_members, final, strict=True)),
-            "source GTIDs changed while persisting the read-only fence")
-    require(all_caught_up(), "standby GTIDs changed while persisting the read-only fence")
+    require(pxc_channels_match(source, reverse) and all_caught_up(), "final PXC handoff state changed")
     standby.publish_role("pxc", incoming)
     wait_for(lambda: pxc_channels_match(standby, incoming)
              and all(not pxc_state(standby, pod)[0] for pod in standby_members),
@@ -463,6 +475,12 @@ def run_handoff(engine, phase, source, target):
     for site in (source, target):
         site.check_identity()
         site.values(engine)
+
+    if engine == "pxc" and phase in ("preflight", "handoff"):
+        for site in (source, target):
+            release = site.config[engine]["helmRelease"]
+            require(site.kubectl("auth", "can-i", "patch", f"helmreleases.helm.toolkit.fluxcd.io/{release}") == "yes",
+                    f"{site.key} cannot request the delegated HelmRelease reconciliation")
 
     if phase == "preflight" and engine == "pxc":
         pxc_preflight(source, target)
