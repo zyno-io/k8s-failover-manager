@@ -7,6 +7,17 @@ import handoff
 
 
 class DatabaseHandoffTests(unittest.TestCase):
+    def test_postgres_preflight_rejects_a_replica_on_another_timeline(self):
+        primary = MagicMock()
+        standby = MagicMock()
+        a = {"spec": {"replica": {"primary": "pri", "source": "fo"}}}
+        b = {"spec": {"replica": {"primary": "pri", "source": "pri"}}}
+        writer = {"recovery": False, "system": "123", "position": "0/FF", "timeline": 2}
+        replica = dict(writer, recovery=True, timeline=1)
+        with patch.object(handoff, "pg_role", side_effect=[(b, "fo", replica), (a, "pri", writer)]):
+            with self.assertRaisesRegex(RuntimeError, "outside the current writer timeline"):
+                handoff.pg_preflight(primary, standby)
+
     def test_native_writer_probe_receives_the_expected_instance(self):
         mod = handoff.Site("fo", {"pxc": {"writerProbe": "my-probe",
                           "writerProbeCommand": ["/bin/bash", "/probes/mysql-witness"]}})

@@ -8,6 +8,7 @@ on:
       - .github/workflows/publish-images.yml
       - 'Dockerfile*'
       - examples/sql-planned/handoff.py
+      - examples/sql-planned/probe.py
       - '**/*.go'
       - go.mod
       - go.sum

@@ -1,4 +1,6 @@
 FROM docker.io/alpine/k8s@sha256:be3e72d367419349b77ac6bae2cbb3106f475db746a4b2abad80684d429bd9c2
+RUN apk add --no-cache postgresql-client
 COPY examples/sql-planned/handoff.py /opt/k8s-failover-manager/handoff.py
+COPY examples/sql-planned/probe.py /probes/probe.py
 USER 65532:65532
 ENTRYPOINT ["python3", "-u", "/opt/k8s-failover-manager/handoff.py"]
