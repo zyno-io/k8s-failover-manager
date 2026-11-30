@@ -18,7 +18,7 @@ spec:
     - jsonPath: .spec.serviceName
       name: Service
       type: string
-    - jsonPath: .spec.failoverActive
+    - jsonPath: .status.lastKnownFailoverActive
       name: Failover Active
       type: boolean
     - jsonPath: .status.transition.phase
@@ -58,6 +58,16 @@ spec:
           spec:
             description: spec defines the desired state of FailoverService
             properties:
+              coordinatorClusterID:
+                description: |-
+                  coordinatorClusterID enables coordinated operation requests on the named controller.
+                  Publish exactly one authoritative FailoverService, with metadata.name equal to serviceName.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: coordinatorClusterID is immutable
+                  rule: self == oldSelf
               failoverActive:
                 description: |-
                   failoverActive indicates whether the failover target should be active.
@@ -285,6 +295,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -676,6 +693,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1075,6 +1099,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1466,6 +1497,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1659,6 +1697,33 @@ spec:
                 required:
                 - failoverModeAddress
                 - primaryModeAddress
+                type: object
+              operation:
+                description: operation is the requested planned handoff. Submit it
+                  using the current status.operationToken.
+                properties:
+                  mode:
+                    description: mode selects the operation policy. Emergency is reserved
+                      until independent fencing is supported.
+                    enum:
+                    - Planned
+                    - Emergency
+                    type: string
+                  target:
+                    description: target selects the site to make active.
+                    enum:
+                    - Primary
+                    - Failover
+                    type: string
+                  token:
+                    description: token is the exact current status.operationToken.
+                      It can be used only once.
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                required:
+                - mode
+                - target
+                - token
                 type: object
               ports:
                 description: ports defines the ports for the managed Service.
@@ -1915,6 +1980,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2306,6 +2378,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2705,6 +2784,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -3096,6 +3182,13 @@ spec:
                                   maximum: 10
                                   minimum: 0
                                   type: integer
+                                podLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: podLabels labels the Job pod for policies
+                                    such as scoped mesh access.
+                                  maxProperties: 16
+                                  type: object
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -3306,6 +3399,20 @@ spec:
             - primaryCluster
             - serviceName
             type: object
+            x-kubernetes-validations:
+            - message: operation requires a coordinator
+              rule: '!has(self.operation) || has(self.coordinatorClusterID)'
+            - message: use operation to change the active site of a coordinated service
+              rule: '!has(self.coordinatorClusterID) || !has(self.failoverActive)
+                || !self.failoverActive'
+            - message: the coordination mode is immutable
+              rule: has(self.coordinatorClusterID) == has(oldSelf.coordinatorClusterID)
+            - message: coordinated service addresses are immutable
+              rule: '!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress
+                == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress
+                == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress
+                == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress
+                == oldSelf.failoverCluster.failoverModeAddress)'
           status:
             description: status defines the observed state of FailoverService
             properties:
@@ -3417,10 +3524,36 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              lastCompletedOperation:
+                description: lastCompletedOperation records the last completed coordinated
+                  request.
+                properties:
+                  mode:
+                    description: mode selects the operation policy. Emergency is reserved
+                      until independent fencing is supported.
+                    enum:
+                    - Planned
+                    - Emergency
+                    type: string
+                  target:
+                    description: target selects the site to make active.
+                    enum:
+                    - Primary
+                    - Failover
+                    type: string
+                  token:
+                    description: token is the exact current status.operationToken.
+                      It can be used only once.
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                required:
+                - mode
+                - target
+                - token
+                type: object
               lastKnownFailoverActive:
-                description: |-
-                  lastKnownFailoverActive is the last known value of spec.failoverActive,
-                  used to detect transitions.
+                description: lastKnownFailoverActive is the last applied site. Legacy
+                  services use it to detect spec changes.
                 type: boolean
               lastTransitionTime:
                 description: lastTransitionTime is the last time the failover state
@@ -3431,6 +3564,10 @@ spec:
                 description: observedGeneration is the most recent generation observed.
                 format: int64
                 type: integer
+              operationToken:
+                description: operationToken is issued at idle and consumed atomically
+                  when an operation starts.
+                type: string
               remoteState:
                 description: remoteState holds the last known state from the remote
                   cluster.
@@ -3518,6 +3655,37 @@ spec:
                     description: |-
                       oldAddressSnapshot is the address that was active when this transition started.
                       Used by connection flushing to avoid spec-edit races mid-transition.
+                    type: string
+                  operation:
+                    description: operation is the accepted coordinated request, retained
+                      until completion.
+                    properties:
+                      mode:
+                        description: mode selects the operation policy. Emergency
+                          is reserved until independent fencing is supported.
+                        enum:
+                        - Planned
+                        - Emergency
+                        type: string
+                      target:
+                        description: target selects the site to make active.
+                        enum:
+                        - Primary
+                        - Failover
+                        type: string
+                      token:
+                        description: token is the exact current status.operationToken.
+                          It can be used only once.
+                        pattern: ^[0-9a-f-]{36}$
+                        type: string
+                    required:
+                    - mode
+                    - target
+                    - token
+                    type: object
+                  operationProfileDigest:
+                    description: operationProfileDigest pins the addresses, ports
+                      and hooks for a coordinated run.
                     type: string
                   phase:
                     description: phase is the current phase of the transition.
@@ -3623,6 +3791,9 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: a coordinated FailoverService must have the same name as its Service
+          rule: '!has(self.spec.coordinatorClusterID) || self.metadata.name == self.spec.serviceName'
     served: true
     storage: true
     subresources:

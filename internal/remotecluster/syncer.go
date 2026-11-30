@@ -68,6 +68,9 @@ func (s *Syncer) Sync(ctx context.Context, local *failoverv1alpha1.FailoverServi
 		return nil, fmt.Errorf("getting remote FailoverService: %w", err)
 	}
 
+	if remote.Spec.CoordinatorClusterID != "" {
+		return nil, fmt.Errorf("remote FailoverService uses coordinated operations")
+	}
 	now := metav1.Now()
 	result := &SyncResult{
 		RemoteState: &failoverv1alpha1.RemoteState{
@@ -128,6 +131,9 @@ func (s *Syncer) Sync(ctx context.Context, local *failoverv1alpha1.FailoverServi
 			Namespace: local.Namespace,
 		}, remote); err != nil {
 			return err
+		}
+		if remote.Spec.CoordinatorClusterID != "" {
+			return fmt.Errorf("remote FailoverService uses coordinated operations")
 		}
 		remote.Spec.FailoverActive = local.Spec.FailoverActive
 		return remoteClient.Update(syncCtx, remote)

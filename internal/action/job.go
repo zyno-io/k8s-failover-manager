@@ -165,6 +165,7 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 			ActiveDeadlineSeconds: &activeDeadline,
 			BackoffLimit:          &backoffLimit,
 			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: spec.PodLabels},
 				Spec: corev1.PodSpec{
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           spec.ServiceAccountName,

@@ -144,6 +144,11 @@ type JobAction struct {
 	// +kubebuilder:validation:MaxItems=16
 	FileMounts []JobFileMount `json:"fileMounts,omitempty"`
 
+	// podLabels labels the Job pod for policies such as scoped mesh access.
+	// +optional
+	// +kubebuilder:validation:MaxProperties=16
+	PodLabels map[string]string `json:"podLabels,omitempty"`
+
 	// serviceAccountName is the service account for the Job pod.
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
@@ -411,6 +416,14 @@ func PhaseOrder(p FailoverPhase) int {
 
 // TransitionStatus tracks the progress of a failover transition.
 type TransitionStatus struct {
+	// operation is the accepted coordinated request, retained until completion.
+	// +optional
+	Operation *OperationRequest `json:"operation,omitempty"`
+
+	// operationProfileDigest pins the addresses, ports and hooks for a coordinated run.
+	// +optional
+	OperationProfileDigest string `json:"operationProfileDigest,omitempty"`
+
 	// phase is the current phase of the transition.
 	// +optional
 	Phase FailoverPhase `json:"phase,omitempty"`
@@ -525,8 +538,44 @@ const (
 	ActionStatusSkipped   = "Skipped"
 )
 
+// OperationRequest asks the coordinator to execute one stateful handoff.
+type OperationRequest struct {
+	// mode selects the operation policy. Emergency is reserved until independent fencing is supported.
+	// +kubebuilder:validation:Enum=Planned;Emergency
+	Mode string `json:"mode"`
+
+	// target selects the site to make active.
+	// +kubebuilder:validation:Enum=Primary;Failover
+	Target string `json:"target"`
+
+	// token is the exact current status.operationToken. It can be used only once.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f-]{36}$`
+	Token string `json:"token"`
+}
+
+const (
+	OperationModePlanned    = "Planned"
+	OperationTargetFailover = "Failover"
+)
+
 // FailoverServiceSpec defines the desired state of FailoverService.
+// +kubebuilder:validation:XValidation:rule="!has(self.operation) || has(self.coordinatorClusterID)",message="operation requires a coordinator"
+// +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || !has(self.failoverActive) || !self.failoverActive",message="use operation to change the active site of a coordinated service"
+// +kubebuilder:validation:XValidation:rule="has(self.coordinatorClusterID) == has(oldSelf.coordinatorClusterID)",message="the coordination mode is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress == oldSelf.failoverCluster.failoverModeAddress)",message="coordinated service addresses are immutable"
 type FailoverServiceSpec struct {
+	// coordinatorClusterID enables coordinated operation requests on the named controller.
+	// Publish exactly one authoritative FailoverService, with metadata.name equal to serviceName.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="coordinatorClusterID is immutable"
+	CoordinatorClusterID string `json:"coordinatorClusterID,omitempty"`
+
+	// operation is the requested planned handoff. Submit it using the current status.operationToken.
+	// +optional
+	Operation *OperationRequest `json:"operation,omitempty"`
+
 	// serviceName is the name of the Kubernetes Service to create/manage.
 	// +required
 	// +kubebuilder:validation:MinLength=1
@@ -575,6 +624,14 @@ type ClusterStatus struct {
 
 // FailoverServiceStatus defines the observed state of FailoverService.
 type FailoverServiceStatus struct {
+	// operationToken is issued at idle and consumed atomically when an operation starts.
+	// +optional
+	OperationToken string `json:"operationToken,omitempty"`
+
+	// lastCompletedOperation records the last completed coordinated request.
+	// +optional
+	LastCompletedOperation *OperationRequest `json:"lastCompletedOperation,omitempty"`
+
 	// observedGeneration is the most recent generation observed.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -593,8 +650,7 @@ type FailoverServiceStatus struct {
 	// +optional
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
 
-	// lastKnownFailoverActive is the last known value of spec.failoverActive,
-	// used to detect transitions.
+	// lastKnownFailoverActive is the last applied site. Legacy services use it to detect spec changes.
 	// +optional
 	LastKnownFailoverActive *bool `json:"lastKnownFailoverActive,omitempty"`
 
@@ -644,13 +700,14 @@ const (
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Service",type=string,JSONPath=`.spec.serviceName`
-// +kubebuilder:printcolumn:name="Failover Active",type=boolean,JSONPath=`.spec.failoverActive`
+// +kubebuilder:printcolumn:name="Failover Active",type=boolean,JSONPath=`.status.lastKnownFailoverActive`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.transition.phase`
 // +kubebuilder:printcolumn:name="Active Cluster",type=string,JSONPath=`.status.activeCluster`
 // +kubebuilder:printcolumn:name="Generation",type=integer,JSONPath=`.status.activeGeneration`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // FailoverService is the Schema for the failoverservices API.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.coordinatorClusterID) || self.metadata.name == self.spec.serviceName",message="a coordinated FailoverService must have the same name as its Service"
 type FailoverService struct {
 	metav1.TypeMeta `json:",inline"`
 

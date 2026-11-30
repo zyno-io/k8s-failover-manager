@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -25,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -100,8 +102,15 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
+	if fs.Spec.CoordinatorClusterID != "" && fs.Spec.CoordinatorClusterID != r.ClusterID {
+		return ctrl.Result{}, nil
+	}
+
 	// Handle deletion
 	if !fs.DeletionTimestamp.IsZero() {
+		if fs.Status.Transition != nil && fs.Status.Transition.Operation != nil {
+			return ctrl.Result{}, fmt.Errorf("cannot remove a coordinated service during a handoff; recover the datastore before removing its finalizer")
+		}
 		if controllerutil.ContainsFinalizer(fs, finalizerName) {
 			// Best effort: clean stale connection-kill keys scoped to this FailoverService.
 			if r.ConnSignaler != nil {
@@ -154,7 +163,22 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// Dispatch based on transition phase
+	profileOK, err := r.verifyOperationProfile(ctx, fs)
+	if err != nil || !profileOK {
+		return ctrl.Result{}, err
+	}
+
+	if observeInFlightRequest(fs) {
+		if err := r.Status().Update(ctx, fs); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{Requeue: true}, nil
+	}
+
+	return r.reconcilePhase(ctx, fs)
+}
+
+func (r *FailoverServiceReconciler) reconcilePhase(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
 	phase := failoverv1alpha1.PhaseIdle
 	if fs.Status.Transition != nil {
 		phase = fs.Status.Transition.Phase
@@ -162,6 +186,12 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	switch phase {
 	case failoverv1alpha1.PhaseIdle:
+		if fs.Spec.CoordinatorClusterID != "" && fs.Status.Transition != nil {
+			return ctrl.Result{}, fmt.Errorf("coordinated transition has an invalid idle phase")
+		}
+		if fs.Spec.CoordinatorClusterID != "" {
+			return r.reconcileCoordinatedIdle(ctx, fs)
+		}
 		return r.reconcileIdle(ctx, fs)
 	case failoverv1alpha1.PhaseExecutingPreActions:
 		return r.executeActionPhase(ctx, fs, true)
@@ -172,7 +202,10 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	case failoverv1alpha1.PhaseExecutingPostActions:
 		return r.executeActionPhase(ctx, fs, false)
 	default:
-		log.Error(nil, "Unknown transition phase", "phase", phase)
+		if fs.Spec.CoordinatorClusterID != "" {
+			return ctrl.Result{}, fmt.Errorf("unknown coordinated transition phase %q", phase)
+		}
+		logf.FromContext(ctx).Error(nil, "Unknown transition phase", "phase", phase)
 		meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
 			Type:               failoverv1alpha1.ConditionActionFailed,
 			Status:             metav1.ConditionTrue,
@@ -251,6 +284,9 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 	if !fs.Spec.FailoverActive {
 		direction = directionFailback
 	}
+	if fs.Spec.CoordinatorClusterID != "" && fs.Spec.Operation.Target == failoverv1alpha1.OperationTargetFailover {
+		direction = directionFailover
+	}
 
 	// Increment transition counter for all trigger paths (manual and remote-sync).
 	metricDirection := "to-failover"
@@ -272,6 +308,18 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 		TransitionID:       transitionID,
 		CurrentActionIndex: 0,
 		StartedAt:          &now,
+	}
+
+	if fs.Spec.CoordinatorClusterID != "" {
+		digest, err := operationProfileDigest(fs.Spec)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		transition.Operation = fs.Spec.Operation.DeepCopy()
+		transition.OperationProfileDigest = digest
+		transition.TransitionID = transition.Operation.Token
+		fs.Status.OperationToken = ""
+		setOperationCondition(fs, true, "Running", "The coordinator accepted the planned handoff")
 	}
 
 	// Initialize pre-action results
@@ -434,7 +482,7 @@ func (r *FailoverServiceReconciler) handleActionState(
 		}
 		// Halt — set condition, update event, and wait for force-advance
 		r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeFailed)
-		meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+		changed := meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
 			Type:               failoverv1alpha1.ConditionActionFailed,
 			Status:             metav1.ConditionTrue,
 			ObservedGeneration: fs.Generation,
@@ -442,8 +490,10 @@ func (r *FailoverServiceReconciler) handleActionState(
 			Reason:             "ActionFailed",
 			Message:            fmt.Sprintf("Action %q failed: %s", currentAction.Name, result.Message),
 		})
-		if err := r.Status().Update(ctx, fs); err != nil {
-			return true, ctrl.Result{}, err
+		if changed {
+			if err := r.Status().Update(ctx, fs); err != nil {
+				return true, ctrl.Result{}, err
+			}
 		}
 		return true, ctrl.Result{}, nil // halt — no requeue
 	}
@@ -555,6 +605,10 @@ func (r *FailoverServiceReconciler) runAction(
 
 	// Execute the action — include transitionID in prefix to prevent stale Job name collisions
 	namePrefix := fmt.Sprintf("%s-%s-%s", fs.Name, transition.TargetDirection, transition.TransitionID)
+	if transition.Operation != nil {
+		// Pre- and post-publication Jobs have independent indices.
+		namePrefix = fmt.Sprintf("%s-%s", namePrefix, strings.ToLower(string(transition.Phase)))
+	}
 	// Pass owner reference and transition start time via context
 	ownerRef := metav1.NewControllerRef(fs, failoverv1alpha1.GroupVersion.WithKind("FailoverService"))
 	actionCtx := action.ContextWithOwnerRef(ctx, ownerRef)
@@ -596,16 +650,17 @@ func (r *FailoverServiceReconciler) runAction(
 		return ctrl.Result{RequeueAfter: requeueInterval}, nil
 	}
 
+	changed := result.JobName != execResult.JobName || result.Message != execResult.Message
 	result.JobName = execResult.JobName
 	result.Message = execResult.Message
 
 	if !execResult.Completed {
-		// Still running — update status and requeue
-		requeueInterval := r.actionRequeueInterval(currentAction)
-		if err := r.Status().Update(ctx, fs); err != nil {
-			return ctrl.Result{}, err
+		if changed {
+			if err := r.Status().Update(ctx, fs); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
-		return ctrl.Result{RequeueAfter: requeueInterval}, nil
+		return ctrl.Result{RequeueAfter: r.actionRequeueInterval(currentAction)}, nil
 	}
 
 	// Action completed
@@ -751,7 +806,7 @@ func (r *FailoverServiceReconciler) reconcileFlushingConnections(ctx context.Con
 	transition := fs.Status.Transition
 
 	connKillApplied := false
-	if r.ConnSignaler != nil && transition.RequiredPreActionsDigest == "" {
+	if r.ConnSignaler != nil && transition.RequiredPreActionsDigest == "" && transition.Operation == nil {
 		oldAddress := r.getOldTargetAddress(fs)
 		if oldAddress != "" && net.ParseIP(oldAddress) != nil {
 			// Step 1: Send signal if not yet sent
@@ -927,7 +982,7 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 	}
 
 	// Clean up any jobs created during the transition
-	if fs.Status.Transition != nil {
+	if fs.Status.Transition != nil && fs.Status.Transition.Operation == nil {
 		r.cleanupTransitionJobs(ctx, fs)
 		if r.ConnSignaler != nil {
 			if err := r.ConnSignaler.CleanupSignals(ctx, fs.Namespace, fs.Name); err != nil {
@@ -956,6 +1011,18 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 	fs.Status.LastTransitionTime = &now
 	fs.Status.ObservedGeneration = fs.Generation
 	fs.Status.Transition = nil
+	if savedTransition.Operation != nil {
+		fs.Status.LastCompletedOperation = savedTransition.Operation
+		fs.Status.OperationToken = string(uuid.NewUUID())
+		switch {
+		case fs.Spec.Operation == nil:
+			meta.RemoveStatusCondition(&fs.Status.Conditions, operationAcceptedCondition)
+		case *fs.Spec.Operation == *savedTransition.Operation:
+			setOperationCondition(fs, true, "Completed", "The requested handoff completed")
+		default:
+			setOperationCondition(fs, false, "StaleToken", "Read status.operationToken and submit a new request while idle")
+		}
+	}
 	fs.Status.ActiveGeneration++
 	fs.Status.ActiveCluster = r.ClusterID
 
@@ -966,7 +1033,7 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 	meta.RemoveStatusCondition(&fs.Status.Conditions, failoverv1alpha1.ConditionActionFailed)
 
 	// Remote sync
-	if r.Syncer != nil {
+	if r.Syncer != nil && fs.Spec.CoordinatorClusterID == "" {
 		syncResult, err := r.Syncer.Sync(ctx, fs)
 		if err != nil {
 			log.Error(err, "Failed to sync with remote cluster")
@@ -1028,6 +1095,9 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 	// Update FailoverEvent AFTER FS status is persisted to avoid divergence
 	// where the event says "succeeded" but FS is still mid-transition.
 	fs.Status.Transition = savedTransition
+	if savedTransition.Operation != nil {
+		r.cleanupTransitionJobs(ctx, fs)
+	}
 	r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeSucceeded)
 	fs.Status.Transition = nil
 
@@ -1145,7 +1215,7 @@ func (r *FailoverServiceReconciler) handleForceAdvance(ctx context.Context, fs *
 	}
 
 	log := logf.FromContext(ctx)
-	if fs.Status.Transition.RequiredPreActionsDigest != "" {
+	if fs.Status.Transition.RequiredPreActionsDigest != "" || fs.Status.Transition.Operation != nil {
 		log.Info("Force-advance denied for transition with required pre-actions")
 		return false
 	}
@@ -1229,6 +1299,7 @@ func (r *FailoverServiceReconciler) createFailoverEvent(ctx context.Context, fs 
 			FailoverServiceRef: fs.Name,
 			Direction:          direction,
 			TriggeredBy:        trigger,
+			Operation:          fs.Status.Transition.Operation,
 		},
 	}
 

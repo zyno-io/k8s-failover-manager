@@ -63,6 +63,33 @@ spec:
                 description: failoverServiceRef is the name of the FailoverService
                   this event belongs to.
                 type: string
+              operation:
+                description: operation is the coordinated request that started this
+                  transition.
+                properties:
+                  mode:
+                    description: mode selects the operation policy. Emergency is reserved
+                      until independent fencing is supported.
+                    enum:
+                    - Planned
+                    - Emergency
+                    type: string
+                  target:
+                    description: target selects the site to make active.
+                    enum:
+                    - Primary
+                    - Failover
+                    type: string
+                  token:
+                    description: token is the exact current status.operationToken.
+                      It can be used only once.
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                required:
+                - mode
+                - target
+                - token
+                type: object
               triggeredBy:
                 description: 'triggeredBy indicates what triggered this transition:
                   "manual" or "remote-sync".'

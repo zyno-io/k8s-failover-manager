@@ -122,12 +122,13 @@ func main() {
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                 scheme,
-		Metrics:                metricsServerOptions,
-		WebhookServer:          webhookServer,
-		HealthProbeBindAddress: probeAddr,
-		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "e40b61bb.zyno.io",
+		Scheme:                  scheme,
+		Metrics:                 metricsServerOptions,
+		WebhookServer:           webhookServer,
+		HealthProbeBindAddress:  probeAddr,
+		LeaderElection:          enableLeaderElection,
+		LeaderElectionID:        "e40b61bb.zyno.io",
+		LeaderElectionNamespace: os.Getenv("CONTROLLER_NAMESPACE"),
 		// Remote kubeconfigs and disconnect signals use direct reads so they
 		// do not require cluster-wide list or watch permissions.
 		Client: client.Options{Cache: &client.CacheOptions{
