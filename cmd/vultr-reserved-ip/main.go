@@ -24,19 +24,29 @@ const vultrAPI = "https://api.vultr.com/v2"
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type target struct {
-	ReservationID string `json:"reservationID"`
-	InstanceID    string `json:"instanceID"`
-	Region        string `json:"region"`
-	Prefix        string `json:"prefix"`
+	ReservationID string      `json:"reservationID,omitempty"`
+	InstanceID    string      `json:"instanceID"`
+	Region        string      `json:"region"`
+	Prefix        string      `json:"prefix,omitempty"`
+	Allocation    *allocation `json:"allocation,omitempty"`
 }
 
 func (t target) validate() error {
-	if !uuid.MatchString(t.ReservationID) || !uuid.MatchString(t.InstanceID) {
-		return errors.New("reservationID and instanceID must be Vultr UUIDs")
+	if !uuid.MatchString(t.InstanceID) || t.Region == "" {
+		return errors.New("a region and a Vultr instance UUID are required")
+	}
+	if t.Allocation != nil {
+		if t.ReservationID != "" || t.Prefix != "" {
+			return errors.New("declare allocation or reservationID and prefix")
+		}
+		return t.Allocation.validate()
+	}
+	if !uuid.MatchString(t.ReservationID) {
+		return errors.New("reservationID must be a Vultr UUID")
 	}
 	prefix, err := netip.ParsePrefix(t.Prefix)
-	if err != nil || prefix != prefix.Masked() || t.Region == "" {
-		return errors.New("a region and a canonical IP prefix are required")
+	if err != nil || prefix != prefix.Masked() {
+		return errors.New("a canonical IP prefix is required")
 	}
 	return nil
 }
@@ -55,6 +65,7 @@ type reservation struct {
 	Subnet     string `json:"subnet"`
 	SubnetSize int    `json:"subnet_size"`
 	InstanceID string `json:"instance_id"`
+	Label      string `json:"label"`
 }
 
 func (a api) request(ctx context.Context, method, path string, body []byte, output any) error {
@@ -91,6 +102,9 @@ func (a api) observe(ctx context.Context, t target) (bool, error) {
 		return false, err
 	}
 	r := result.ReservedIP
+	if t.Allocation != nil && r.Label != t.Allocation.Label {
+		return false, errors.New("the reservation label differs from the declaration")
+	}
 	address, err := netip.ParseAddr(r.Subnet)
 	if err != nil {
 		return false, errors.New("invalid reserved IP subnet in Vultr response")
@@ -114,10 +128,7 @@ func (a api) observe(ctx context.Context, t target) (bool, error) {
 	}
 }
 
-func (a api) reconcile(ctx context.Context, t target, attach bool) error {
-	if err := t.validate(); err != nil {
-		return err
-	}
+func (a api) verifyInstance(ctx context.Context, t target) error {
 	var result struct {
 		Instance struct {
 			ID     string `json:"id"`
@@ -130,7 +141,32 @@ func (a api) reconcile(ctx context.Context, t target, attach bool) error {
 	if result.Instance.ID != t.InstanceID || result.Instance.Region != t.Region {
 		return errors.New("the target instance ID or region does not match the declaration")
 	}
+	return nil
+}
 
+func (a api) reconcile(ctx context.Context, t target, attach bool, claim allocationClaim) (target, error) {
+	if err := t.validate(); err != nil {
+		return target{}, err
+	}
+	if err := a.verifyInstance(ctx, t); err != nil {
+		return target{}, err
+	}
+	if t.Allocation != nil {
+		r, err := a.resolveAllocation(ctx, t, claim)
+		if err != nil {
+			return target{}, err
+		}
+		t.ReservationID = r.ID
+		t.Prefix = r.prefix().String()
+	}
+	if err := a.ensureAttachment(ctx, t, attach); err != nil {
+		return target{}, err
+	}
+	t.Allocation = nil
+	return t, nil
+}
+
+func (a api) ensureAttachment(ctx context.Context, t target, attach bool) error {
 	ready, err := a.observe(ctx, t)
 	if err != nil || ready {
 		return err
@@ -169,6 +205,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	configPath := flags.String("config", "", "JSON reservation and instance declaration")
 	tokenPath := flags.String("token-file", "/run/vultr/token", "file with the Vultr API token")
 	attach := flags.Bool("attach", false, "attach the declared reserved IP if it is unattached")
+	allocate := flags.Bool("allocate", false, "allow one new allocation under an in-cluster claim")
 	ipv4 := flags.Bool("ipv4", false, "use IPv4 for API connections")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -190,6 +227,13 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return errors.New("the reservation declaration must contain one JSON object")
 	}
+	var claim allocationClaim
+	if *allocate {
+		if !*attach || t.Allocation == nil {
+			return errors.New("-allocate requires -attach and an allocation declaration")
+		}
+		claim = claimInCluster
+	}
 	token, err := os.ReadFile(*tokenPath)
 	if err != nil {
 		return err
@@ -204,10 +248,11 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		url: vultrAPI, token: strings.TrimSpace(string(token)), interval: time.Second,
 		client: providerClient(*ipv4),
 	}
-	if err := a.reconcile(ctx, t, *attach); err != nil {
+	attached, err := a.reconcile(ctx, t, *attach, claim)
+	if err != nil {
 		return err
 	}
-	return json.NewEncoder(output).Encode(t)
+	return json.NewEncoder(output).Encode(attached)
 }
 
 func providerClient(ipv4 bool) *http.Client {

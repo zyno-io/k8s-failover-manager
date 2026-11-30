@@ -94,7 +94,7 @@ func TestReconcile(t *testing.T) {
 			}))
 			defer server.Close()
 			a := api{url: server.URL, token: "test-token", client: server.Client(), interval: time.Millisecond}
-			err := a.reconcile(t.Context(), config, tc.attach)
+			_, err := a.reconcile(t.Context(), config, tc.attach, nil)
 			unexpectedSuccess := tc.outcome != "" && (err == nil || !strings.Contains(err.Error(), tc.outcome))
 			if tc.outcome == "" && err != nil || unexpectedSuccess {
 				t.Fatalf("unexpected reconcile result: %v", err)
