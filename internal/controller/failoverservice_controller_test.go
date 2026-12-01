@@ -12,11 +12,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	k8sfailoverv1alpha1 "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
@@ -59,6 +62,47 @@ func newTestReconciler() *FailoverServiceReconciler {
 }
 
 var _ = Describe("FailoverService Controller", func() {
+	It("raises a workload to its scale minimum and preserves higher counts", func() {
+		ctx := context.Background()
+		labels := map[string]string{"app": "minimum-scale"}
+		workload := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "minimum-scale", Namespace: "default"},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: ptr.To[int32](0),
+				Selector: &metav1.LabelSelector{MatchLabels: labels},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: labels},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "fixture:1"}}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, workload)).To(Succeed())
+		executor := &action.ScaleExecutor{Client: k8sClient}
+		scale := &k8sfailoverv1alpha1.ScaleAction{Kind: "Deployment", Name: workload.Name}
+		step := &k8sfailoverv1alpha1.FailoverAction{Name: "activate", Scale: scale}
+		for _, minimum := range []int32{2, 1} {
+			scale.MinReplicas = new(minimum)
+			result, err := executor.Execute(ctx, step, workload.Namespace, workload.Name, 0)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Succeeded).To(BeTrue())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(workload), workload)).To(Succeed())
+			Expect(*workload.Spec.Replicas).To(Equal(int32(2)))
+		}
+		rv := workload.ResourceVersion
+		result, err := executor.Execute(ctx, step, workload.Namespace, workload.Name, 0)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Succeeded).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(workload), workload)).To(Succeed())
+		Expect(workload.ResourceVersion).To(Equal(rv))
+
+		scale.MinReplicas = nil
+		scale.Replicas = ptr.To[int32](0)
+		result, err = executor.Execute(ctx, step, workload.Namespace, workload.Name, 0)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Succeeded).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(workload), workload)).To(Succeed())
+		Expect(*workload.Spec.Replicas).To(Equal(int32(0)))
+	})
 	Context("When reconciling a resource", func() {
 		const resourceName = "test-failover"
 

@@ -21,6 +21,9 @@ type ScaleExecutor struct {
 
 func (e *ScaleExecutor) Execute(ctx context.Context, action *failoverv1alpha1.FailoverAction, namespace string, namePrefix string, actionIndex int) (*Result, error) {
 	spec := action.Scale
+	if (spec.Replicas == nil) == (spec.MinReplicas == nil) {
+		return &Result{Completed: true, Message: "Set exactly one of scale.replicas or scale.minReplicas"}, nil
+	}
 
 	obj, err := e.getScalableObject(ctx, spec.Kind, spec.Name, namespace)
 	if err != nil {
@@ -36,9 +39,14 @@ func (e *ScaleExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fa
 		return nil, fmt.Errorf("getting scale for %s %s: %w", spec.Kind, spec.Name, err)
 	}
 
-	// Update scale if needed
-	if scale.Spec.Replicas != spec.Replicas {
-		scale.Spec.Replicas = spec.Replicas
+	replicas := scale.Spec.Replicas
+	if spec.MinReplicas != nil {
+		replicas = max(replicas, *spec.MinReplicas)
+	} else {
+		replicas = *spec.Replicas
+	}
+	if scale.Spec.Replicas != replicas {
+		scale.Spec.Replicas = replicas
 		if err := e.Client.SubResource("scale").Update(ctx, obj, client.WithSubResourceBody(scale)); err != nil {
 			return nil, fmt.Errorf("updating scale for %s %s: %w", spec.Kind, spec.Name, err)
 		}
@@ -59,7 +67,7 @@ func (e *ScaleExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fa
 		return e.WaitReady.Execute(ctx, waitAction, namespace, namePrefix, actionIndex)
 	}
 
-	return &Result{Completed: true, Succeeded: true, Message: fmt.Sprintf("Scaled %s %s to %d", spec.Kind, spec.Name, spec.Replicas)}, nil
+	return &Result{Completed: true, Succeeded: true, Message: fmt.Sprintf("Scaled %s %s to %d", spec.Kind, spec.Name, replicas)}, nil
 }
 
 func (e *ScaleExecutor) getScalableObject(ctx context.Context, kind, name, namespace string) (client.Object, error) {
