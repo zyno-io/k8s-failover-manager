@@ -119,11 +119,21 @@ class Site:
         probe = self.config[engine]["writerProbe"]
         native = self.config[engine].get("writerProbeCommand")
         if native:
-            result = self.kubectl("exec", f"pod/{probe}", "--", *native, "write", operation, instance, timeout=75)
+            command = [*native, "write", operation, instance]
         else:
-            result = self.kubectl("exec", f"pod/{probe}", "--", "python3", "/probes/probe.py",
-                                  engine, "writer", operation, instance, timeout=75)
-        require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
+            command = ["python3", "/probes/probe.py", engine, "writer", operation, instance]
+
+        def write_probe():
+            result = self.kubectl("exec", f"pod/{probe}", "--", *command, timeout=75)
+            require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
+            return True
+
+        if engine == "postgres":
+            # The writer can become writable before PgBouncer reconnects to
+            # it. Retry the same disposable marker while admission is closed.
+            wait_for(write_probe, f"{self.key} PostgreSQL pooled and direct writes did not become ready", timeout=170)
+        else:
+            write_probe()
 
 
 def wait_for(check, reason, timeout=260):

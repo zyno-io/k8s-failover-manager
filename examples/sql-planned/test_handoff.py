@@ -27,6 +27,19 @@ class DatabaseHandoffTests(unittest.TestCase):
         cli.assert_called_once_with("exec", "pod/my-probe", "--", "/bin/bash", "/probes/mysql-witness",
                                     "write", marker, "my-pxc", timeout=75)
 
+    def test_postgres_waits_for_the_pooler_and_reuses_the_witness_marker(self):
+        site = handoff.Site("fo", {"postgres": {"writerProbe": "my-probe"}})
+        marker = "a" * 32
+        with (patch.object(handoff.Site, "kubectl", side_effect=[
+                  handoff.CommandFailed("pooler is reconnecting"),
+                  marker,
+              ]) as cli,
+              patch.object(handoff.time, "sleep")):
+            site.app_writes("postgres", marker, "pg-fo")
+        command = call("exec", "pod/my-probe", "--", "python3", "/probes/probe.py",
+                       "postgres", "writer", marker, "pg-fo", timeout=75)
+        self.assertEqual(cli.call_args_list, [command, command])
+
     def test_unexpected_pg_token_does_not_promote_target(self):
         primary = MagicMock(key="pri")
         standby = MagicMock(key="fo")
