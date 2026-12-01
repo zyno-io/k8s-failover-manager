@@ -43,6 +43,13 @@ and live TCP connections alone and does not monitor external routing while idle.
 Give the Job credentials scoped to the records or zone it manages and ensure no
 other reconciler writes the same routing values.
 
+### Scale to a minimum
+
+Set `scale.minReplicas` to bring a Deployment or StatefulSet up to a minimum
+in the controller's cluster. A workload already at or above that count keeps
+its current replicas. Use `scale.replicas` when the action must set an exact
+count, including zero. Each scale action accepts one of these fields.
+
 ## Architecture
 
 ```

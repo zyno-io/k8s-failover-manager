@@ -215,6 +215,7 @@ type JobFileKey struct {
 }
 
 // ScaleAction defines a scale operation on a Deployment or StatefulSet.
+// +kubebuilder:validation:XValidation:rule="has(self.replicas) != has(self.minReplicas)",message="set exactly one of replicas or minReplicas"
 type ScaleAction struct {
 	// kind is the resource kind: "Deployment" or "StatefulSet".
 	// +required
@@ -225,10 +226,15 @@ type ScaleAction struct {
 	// +required
 	Name string `json:"name"`
 
-	// replicas is the desired replica count.
-	// +required
+	// replicas sets the exact replica count.
+	// +optional
 	// +kubebuilder:validation:Minimum=0
-	Replicas int32 `json:"replicas"`
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// minReplicas raises the current replica count to at least this value.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
 
 	// waitReady causes the action to poll until the resource is fully ready after scaling.
 	// +optional

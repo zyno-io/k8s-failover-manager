@@ -7,6 +7,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	failoverv1alpha1 "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
 )
@@ -81,7 +82,7 @@ func TestMultiExecutor_ScaleDispatch(t *testing.T) {
 	}
 	action := &failoverv1alpha1.FailoverAction{
 		Name:  "test",
-		Scale: &failoverv1alpha1.ScaleAction{Kind: "Deployment", Name: "web", Replicas: 3},
+		Scale: &failoverv1alpha1.ScaleAction{Kind: "Deployment", Name: "web", Replicas: ptr.To[int32](3)},
 	}
 
 	result, err := me.Execute(context.Background(), action, "ns", "prefix", 0)
@@ -183,7 +184,7 @@ func TestMultiExecutor_ScaleExecutorNil(t *testing.T) {
 	me := &MultiExecutor{}
 	action := &failoverv1alpha1.FailoverAction{
 		Name:  "scale-nil",
-		Scale: &failoverv1alpha1.ScaleAction{Kind: "Deployment", Name: "web", Replicas: 1},
+		Scale: &failoverv1alpha1.ScaleAction{Kind: "Deployment", Name: "web", Replicas: ptr.To[int32](1)},
 	}
 
 	_, err := me.Execute(context.Background(), action, "ns", "prefix", 0)

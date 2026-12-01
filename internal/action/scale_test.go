@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	failoverv1alpha1 "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
@@ -29,7 +30,7 @@ func TestScaleExecutor_DeploymentNotFound(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:     "Deployment",
 			Name:     "nonexistent",
-			Replicas: 3,
+			Replicas: ptr.To[int32](3),
 		},
 	}
 
@@ -60,7 +61,7 @@ func TestScaleExecutor_DeploymentSuccess(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:     "Deployment",
 			Name:     "web",
-			Replicas: 5,
+			Replicas: ptr.To[int32](5),
 		},
 	}
 
@@ -91,7 +92,7 @@ func TestScaleExecutor_UnsupportedKind(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:     "DaemonSet",
 			Name:     "my-ds",
-			Replicas: 1,
+			Replicas: ptr.To[int32](1),
 		},
 	}
 
@@ -126,7 +127,7 @@ func TestScaleExecutor_StatefulSetNotFound(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:     "StatefulSet",
 			Name:     "nonexistent",
-			Replicas: 3,
+			Replicas: ptr.To[int32](3),
 		},
 	}
 
@@ -162,7 +163,7 @@ func TestScaleExecutor_StatefulSetSuccess(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:     "StatefulSet",
 			Name:     "db",
-			Replicas: 3,
+			Replicas: ptr.To[int32](3),
 		},
 	}
 
@@ -208,7 +209,7 @@ func TestScaleExecutor_WaitReadyDelegates(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:      "Deployment",
 			Name:      "web",
-			Replicas:  2,
+			Replicas:  ptr.To[int32](2),
 			WaitReady: true,
 		},
 	}
@@ -241,7 +242,7 @@ func TestScaleExecutor_WaitReadyWithoutExecutorFails(t *testing.T) {
 		Scale: &failoverv1alpha1.ScaleAction{
 			Kind:      "Deployment",
 			Name:      "web",
-			Replicas:  1,
+			Replicas:  ptr.To[int32](1),
 			WaitReady: true,
 		},
 	}

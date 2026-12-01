@@ -409,11 +409,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -431,8 +437,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -814,11 +822,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -836,8 +850,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -1227,11 +1243,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -1249,8 +1271,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -1632,11 +1656,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -1654,8 +1684,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -2122,11 +2154,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -2144,8 +2182,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -2527,11 +2567,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -2549,8 +2595,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -2940,11 +2988,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -2962,8 +3016,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
@@ -3345,11 +3401,17 @@ spec:
                                   - Deployment
                                   - StatefulSet
                                   type: string
+                                minReplicas:
+                                  description: minReplicas raises the current replica
+                                    count to at least this value.
+                                  format: int32
+                                  minimum: 0
+                                  type: integer
                                 name:
                                   description: name is the resource name.
                                   type: string
                                 replicas:
-                                  description: replicas is the desired replica count.
+                                  description: replicas sets the exact replica count.
                                   format: int32
                                   minimum: 0
                                   type: integer
@@ -3367,8 +3429,10 @@ spec:
                               required:
                               - kind
                               - name
-                              - replicas
                               type: object
+                              x-kubernetes-validations:
+                              - message: set exactly one of replicas or minReplicas
+                                rule: has(self.replicas) != has(self.minReplicas)
                             tcpDisconnect:
                               description: tcpDisconnect closes an exact TCP destination
                                 on the listed local client nodes.
