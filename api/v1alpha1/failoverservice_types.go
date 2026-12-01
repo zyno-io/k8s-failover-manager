@@ -590,6 +590,8 @@ const AliasPeer = "Peer"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress == oldSelf.failoverCluster.failoverModeAddress)",message="coordinated service addresses are immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.aliases) || has(self.coordinatorClusterID)",message="delegated aliases require a coordinator"
 // +kubebuilder:validation:XValidation:rule="has(self.aliases) == has(oldSelf.aliases)",message="the alias publication mode is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.externalPublication) || !self.externalPublication || (has(self.coordinatorClusterID) && !has(self.aliases))",message="external publication requires a coordinator and cannot be combined with aliases"
+// +kubebuilder:validation:XValidation:rule="(has(self.externalPublication) && self.externalPublication) == (has(oldSelf.externalPublication) && oldSelf.externalPublication)",message="the external publication mode is immutable"
 type FailoverServiceSpec struct {
 	// aliases replaces the generated Service with a group of existing, delegated ExternalName Services.
 	// +optional
@@ -600,6 +602,11 @@ type FailoverServiceSpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="delegated aliases are immutable"
 	Aliases []ExternalNameAlias `json:"aliases,omitempty"`
+
+	// externalPublication delegates publication to the final required pre-action Job.
+	// No Kubernetes Service or EndpointSlice is managed for this profile.
+	// +optional
+	ExternalPublication bool `json:"externalPublication,omitempty"`
 
 	// coordinatorClusterID enables coordinated operation requests on the named controller.
 	// Publish exactly one authoritative FailoverService, with metadata.name equal to serviceName.
@@ -613,7 +620,7 @@ type FailoverServiceSpec struct {
 	// +optional
 	Operation *OperationRequest `json:"operation,omitempty"`
 
-	// serviceName is the name of the Kubernetes Service to create/manage.
+	// serviceName identifies the profile and names its generated Service when applicable.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63

@@ -28,6 +28,21 @@ Idle → ExecutingPreActions → UpdatingResources → FlushingConnections → E
 
 Each cluster runs its own instance of the operator with its own set of transition hooks. The two clusters sync state via a remote kubeconfig, using timestamps and monotonic revisions for conflict resolution.
 
+### External publication
+
+For a service routed outside Kubernetes, use one coordinated `FailoverService`
+with `spec.externalPublication: true`. In each direction, put the destination
+readiness checks first and make an idempotent publication Job the final
+`preActions` entry with `required: true`. Use `postActions` to verify routing
+through the newly published destination. Submit the target with a planned
+`spec.operation` and the current `status.operationToken`.
+
+Start with routing already verified on primary. The operation slot records the
+last completed switch. The controller leaves Kubernetes Services, EndpointSlices
+and live TCP connections alone and does not monitor external routing while idle.
+Give the Job credentials scoped to the records or zone it manages and ensure no
+other reconciler writes the same routing values.
+
 ## Architecture
 
 ```

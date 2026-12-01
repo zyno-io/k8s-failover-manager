@@ -773,36 +773,36 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 		}
 	}
 
-	// Use the snapshotted target address, not the live spec, to prevent
-	// mid-transition spec edits from changing the in-flight destination.
-	targetAddress := fs.Status.Transition.NewAddressSnapshot
-	if targetAddress == "" {
-		// Backward compatibility for transitions created before address snapshotting.
-		_, targetAddress = r.getTransitionAddresses(fs, fs.Status.Transition.TargetDirection)
-	}
-	var publishErr error
-	if len(fs.Spec.Aliases) > 0 {
-		publishErr = r.reconcileAliases(ctx, fs, fs.Status.Transition.TargetDirection == directionFailover, true)
-	} else {
-		publishErr = r.ServiceManager.ReconcileWithAddress(ctx, fs, targetAddress)
-	}
-	if publishErr != nil {
-		log.Error(publishErr, "Failed to publish service during transition")
-		metrics.ReconcileErrorsTotal.WithLabelValues(fs.Name, fs.Namespace, "service").Inc()
-		if len(fs.Spec.Aliases) > 0 {
-			return r.reportAliasFailure(ctx, fs, publishErr)
+	if !fs.Spec.ExternalPublication {
+		// Use the snapshotted destination to avoid racing spec edits.
+		targetAddress := fs.Status.Transition.NewAddressSnapshot
+		if targetAddress == "" {
+			_, targetAddress = r.getTransitionAddresses(fs, fs.Status.Transition.TargetDirection)
 		}
-		return ctrl.Result{RequeueAfter: defaultBackoffMin}, nil
-	}
+		var publishErr error
+		if len(fs.Spec.Aliases) > 0 {
+			publishErr = r.reconcileAliases(ctx, fs, fs.Status.Transition.TargetDirection == directionFailover, true)
+		} else {
+			publishErr = r.ServiceManager.ReconcileWithAddress(ctx, fs, targetAddress)
+		}
+		if publishErr != nil {
+			log.Error(publishErr, "Failed to publish service during transition")
+			metrics.ReconcileErrorsTotal.WithLabelValues(fs.Name, fs.Namespace, "service").Inc()
+			if len(fs.Spec.Aliases) > 0 {
+				return r.reportAliasFailure(ctx, fs, publishErr)
+			}
+			return ctrl.Result{RequeueAfter: defaultBackoffMin}, nil
+		}
 
-	meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
-		Type:               failoverv1alpha1.ConditionServiceReady,
-		Status:             metav1.ConditionTrue,
-		ObservedGeneration: fs.Generation,
-		LastTransitionTime: metav1.Now(),
-		Reason:             "Reconciled",
-		Message:            "Service is correctly configured",
-	})
+		meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+			Type:               failoverv1alpha1.ConditionServiceReady,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: fs.Generation,
+			LastTransitionTime: metav1.Now(),
+			Reason:             "Reconciled",
+			Message:            "Service is correctly configured",
+		})
+	}
 
 	fs.Status.Transition.Phase = failoverv1alpha1.PhaseFlushingConnections
 	fs.Status.Transition.CurrentActionIndex = 0
