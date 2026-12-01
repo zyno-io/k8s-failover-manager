@@ -112,6 +112,11 @@ spec:
                 x-kubernetes-validations:
                 - message: coordinatorClusterID is immutable
                   rule: self == oldSelf
+              externalPublication:
+                description: |-
+                  externalPublication delegates publication to the final required pre-action Job.
+                  No Kubernetes Service or EndpointSlice is managed for this profile.
+                type: boolean
               failoverActive:
                 description: |-
                   failoverActive indicates whether the failover target should be active.
@@ -3484,8 +3489,8 @@ spec:
                 - primaryModeAddress
                 type: object
               serviceName:
-                description: serviceName is the name of the Kubernetes Service to
-                  create/manage.
+                description: serviceName identifies the profile and names its generated
+                  Service when applicable.
                 maxLength: 63
                 minLength: 1
                 pattern: ^[a-z0-9]([a-z0-9\-]*[a-z0-9])?$
@@ -3517,6 +3522,13 @@ spec:
               rule: '!has(self.aliases) || has(self.coordinatorClusterID)'
             - message: the alias publication mode is immutable
               rule: has(self.aliases) == has(oldSelf.aliases)
+            - message: external publication requires a coordinator and cannot be combined
+                with aliases
+              rule: '!has(self.externalPublication) || !self.externalPublication ||
+                (has(self.coordinatorClusterID) && !has(self.aliases))'
+            - message: the external publication mode is immutable
+              rule: (has(self.externalPublication) && self.externalPublication) ==
+                (has(oldSelf.externalPublication) && oldSelf.externalPublication)
           status:
             description: status defines the observed state of FailoverService
             properties:

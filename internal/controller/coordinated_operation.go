@@ -27,19 +27,27 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 	// Bootstrap points to the already verified primary. Once initialized,
 	// the last completed operation is the authority for idle DNS repair.
 	active := fs.Status.LastKnownFailoverActive != nil && *fs.Status.LastKnownFailoverActive
-	if len(fs.Spec.Aliases) > 0 {
-		if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
-			return r.reportAliasFailure(ctx, fs, err)
-		}
-	} else if err := r.ServiceManager.ReconcileWithDirection(ctx, fs, active); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	changed := meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+	serviceReady := metav1.Condition{
 		Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionTrue,
 		ObservedGeneration: fs.Generation, Reason: "Reconciled",
 		Message: "Service points to the last verified active site",
-	})
+	}
+	switch {
+	case fs.Spec.ExternalPublication:
+		serviceReady.Status = metav1.ConditionUnknown
+		serviceReady.Reason = "ExternalPublication"
+		serviceReady.Message = "External routing is verified by operation actions, with no idle reconciliation"
+	case len(fs.Spec.Aliases) > 0:
+		if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
+			return r.reportAliasFailure(ctx, fs, err)
+		}
+	default:
+		if err := r.ServiceManager.ReconcileWithDirection(ctx, fs, active); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	changed := meta.SetStatusCondition(&fs.Status.Conditions, serviceReady)
 	if fs.Status.OperationToken == "" || fs.Status.LastKnownFailoverActive == nil {
 		fs.Status.LastKnownFailoverActive = &active
 		fs.Status.OperationToken = string(uuid.NewUUID())
@@ -63,7 +71,7 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 		if request.Target == failoverv1alpha1.OperationTargetFailover {
 			direction = directionFailover
 		}
-		if err := validateOperationHooks(r.getTransitionHooks(fs, direction)); err != nil {
+		if err := validateOperationHooks(r.getTransitionHooks(fs, direction), fs.Spec.ExternalPublication); err != nil {
 			changed = setOperationCondition(fs, false, "InvalidProfile", err.Error()) || changed
 		} else {
 			return r.beginTransition(ctx, fs, triggerManual)
@@ -103,7 +111,7 @@ func observeInFlightRequest(fs *failoverv1alpha1.FailoverService) bool {
 	return setOperationCondition(fs, true, "Running", "The coordinator accepted the planned handoff")
 }
 
-func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions) error {
+func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions, externalPublication bool) error {
 	if hooks == nil || len(hooks.PreActions) == 0 || len(hooks.PostActions) == 0 {
 		return fmt.Errorf("a coordinated handoff requires both pre-publication and post-publication checks")
 	}
@@ -111,6 +119,17 @@ func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions) error {
 		for _, step := range steps {
 			if step.IgnoreFailure || step.WaitRemote != nil {
 				return fmt.Errorf("coordinated action %q cannot ignore failures or wait for a peer controller", step.Name)
+			}
+		}
+	}
+	if externalPublication {
+		publication := hooks.PreActions[len(hooks.PreActions)-1]
+		if len(hooks.PreActions) < 2 || publication.Job == nil || !publication.Required {
+			return fmt.Errorf("external publication requires a readiness pre-action followed by a required publication Job")
+		}
+		for _, step := range hooks.PreActions {
+			if step.TCPDisconnect != nil {
+				return fmt.Errorf("external publication cannot disconnect TCP sessions")
 			}
 		}
 	}
