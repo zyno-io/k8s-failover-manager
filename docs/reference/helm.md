@@ -1,6 +1,6 @@
 # Helm Chart Reference
 
-The Helm chart installs the k8s-failover-manager controller, CRDs, RBAC, and optionally the connection killer DaemonSet.
+The Helm chart installs the KFM controller, CRDs, RBAC, and optionally the connection killer DaemonSet.
 
 ## Installation
 

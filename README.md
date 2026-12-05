@@ -1,4 +1,4 @@
-# k8s-failover-manager
+# Kube Failover Manager (KFM)
 
 A Kubernetes operator that orchestrates automated failover for DNS-based services across two clusters. It manages traffic switching between primary and failover clusters while executing coordinated pre/post-transition actions such as HTTP calls, Kubernetes Jobs, scaling operations, and readiness checks.
 
