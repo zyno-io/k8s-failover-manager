@@ -37,9 +37,11 @@ After completion, request `target: Primary` with the new token.
 
 The restore step locks the old relay's SQL login, ends its existing sessions,
 pauses the old durable, and verifies the old publisher cannot append to the
-frozen stream. Restore preserves stream positions and the consumer's
-acknowledgement and pending state. The target consumes the deliberately
-unacknowledged event with no second SQL receipt. TailJet then publishes
+frozen stream. Restore waits for the stream and durable consumer replicas
+to converge. The consumer stays paused while the action checks its delivered
+position, acknowledgment floor, and pending state against the source.
+The target consumes the deliberately unacknowledged event with no second
+SQL receipt. TailJet then publishes
 through its own identity from the saved GTID position, and the consumer
 records and double-ACKs the next event. The post-publication Job checks
 the alias through the consumer identity. The return path replaces only

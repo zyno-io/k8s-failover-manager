@@ -9,6 +9,7 @@ import sys
 from time import monotonic
 
 import nats
+from nats.errors import TimeoutError as NatsTimeoutError
 from nats.js.errors import APIError
 import pymysql
 
@@ -80,7 +81,8 @@ def stream_position(info):
 
 
 def consumer_position(info):
-    return (info["ack_floor"]["stream_seq"], info["delivered"]["stream_seq"],
+    return (info["ack_floor"]["stream_seq"], info["ack_floor"]["consumer_seq"],
+            info["delivered"]["stream_seq"], info["delivered"]["consumer_seq"],
             info.get("num_ack_pending", 0), info.get("num_pending", 0))
 
 
@@ -243,19 +245,29 @@ async def fence_and_restore():
 
         digest = hashlib.sha256(contents).hexdigest()
         await restore_snapshot(target, contents, response, TARGET)
-        async def replicas_ready():
+        async def restored_state_ready():
             try:
-                await stream_info(target, TARGET)
-                return True
+                stream = await stream_info(target, TARGET)
             except RuntimeError as err:
                 if str(err) != "stream replicas have not caught up":
                     raise
                 return False
+            require(stream_position(stream) == stream_position(frozen), "restore changed stream position")
+            try:
+                restored_consumer = await consumer_info(target)
+            except NatsTimeoutError:
+                return False
+            except APIError as err:
+                if err.err_code not in (10014, 10119):  # Consumer not found or offline.
+                    raise
+                return False
+            if REPLICAS[TARGET] > 1:
+                peers = restored_consumer.get("cluster", {}).get("replicas", [])
+                if len(peers) != REPLICAS[TARGET] - 1 or not all(peer.get("current") for peer in peers):
+                    return False
+            return restored_consumer.get("paused", False) and consumer_position(restored_consumer) == boundary
 
-        await until(replicas_ready, "restored stream replicas did not become current")
-        restored = await stream_info(target, TARGET)
-        require(stream_position(restored) == stream_position(frozen), "restore changed stream position")
-        require(consumer_position(await consumer_info(target)) == boundary, "restore changed consumer state")
+        await until(restored_state_ready, "restored stream and consumer did not converge to the fenced state")
         require(stream_position(await stream_info(source, SOURCE)) == stream_position(frozen),
                 "old publisher moved the fenced stream")
         require(checkpoint() == gtid, "TailJet checkpoint advanced while both relays were fenced")
