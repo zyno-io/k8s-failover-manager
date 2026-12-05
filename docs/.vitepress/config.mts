@@ -4,9 +4,9 @@ export default defineConfig({
   title: "Kube Failover Manager",
   description:
     "Kubernetes operator for automated DNS-based service failover between clusters",
-  base: "/k8s-failover-manager/",
+  base: "/kube-failover-manager/",
 
-  head: [["link", { rel: "icon", href: "/k8s-failover-manager/favicon.ico" }]],
+  head: [["link", { rel: "icon", href: "/kube-failover-manager/favicon.ico" }]],
 
   themeConfig: {
     nav: [
@@ -61,7 +61,7 @@ export default defineConfig({
     socialLinks: [
       {
         icon: "github",
-        link: "https://github.com/zyno-io/k8s-failover-manager",
+        link: "https://github.com/zyno-io/kube-failover-manager",
       },
     ],
 
@@ -71,7 +71,7 @@ export default defineConfig({
 
     editLink: {
       pattern:
-        "https://github.com/zyno-io/k8s-failover-manager/edit/main/docs/:path",
+        "https://github.com/zyno-io/kube-failover-manager/edit/main/docs/:path",
       text: "Edit this page on GitHub",
     },
   },

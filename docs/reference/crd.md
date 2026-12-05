@@ -285,7 +285,7 @@ A Job can carry bounded `podLabels` for workload-specific policies such as
 mesh admission. Give Jobs only the credentials and network paths used by the
 hand-off checks. Treat write access to action profiles as privileged.
 
-The [Redis rehearsal](https://github.com/zyno-io/k8s-failover-manager/tree/main/examples/redis-planned)
+The [Redis rehearsal](https://github.com/zyno-io/kube-failover-manager/tree/main/examples/redis-planned)
 shows one disposable pair with Sentinel discovery.
 
 ### Delegated aliases
