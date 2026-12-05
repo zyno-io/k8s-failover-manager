@@ -22,10 +22,12 @@ election enabled.
 Run `client.cjs` with ioredis 6.0.0 in the coordinator namespace, using
 `SENTINEL_HOST=sentinel-active`, `APP_PASSWORD`, and `SENTINEL_PASSWORD`.
 For the mesh fixture, label the pod with `app=redis-drill-client` and
-`s24.dev/trusted-mesh-access=true`. Observe a successful write and read
-through the original client before submitting the operation. The process
-logs a new line each time it successfully writes to a different endpoint.
-Keep the process open through both directions.
+`s24.dev/trusted-mesh-access=true`. Observe the original client acquire
+its short-lived drill lease and complete a write before submitting the
+operation. After the connection moves, the client acquires a fresh lease
+before resuming writes. The previous lease can delay this until its TTL
+expires. The process logs the writer and its PID after its first guarded
+write at each endpoint. Keep the same process open through both directions.
 
 Use the published `status.operationToken` to request `mode: Planned` with
 `target: Failover`. Wait for `status.lastCompletedOperation` to record that

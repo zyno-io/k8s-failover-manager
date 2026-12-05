@@ -8,7 +8,7 @@ set -eu
 if [ ! -s /data/users.acl ]; then
   {
     printf 'user default on >%s ~* &* +@all\n' "$ADMIN"
-    printf 'user app %s >%s ~drill:* +@connection +get +set\n' "$APP_STATE" "$APP_PASSWORD"
+    printf 'user app %s >%s ~drill:* +@connection +get +set +eval +pexpire\n' "$APP_STATE" "$APP_PASSWORD"
     printf 'user sentinel-observer on >%s &__sentinel__:hello +ping +info +role +client|setname +subscribe +publish\n' "$OBSERVER_PASSWORD"
   } > /data/users.acl
 fi
