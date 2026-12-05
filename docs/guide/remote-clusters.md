@@ -1,6 +1,6 @@
 # Remote Clusters
 
-k8s-failover-manager synchronizes failover state between two clusters. The controller on each cluster pushes its state to the remote cluster and resolves conflicts using timestamps and monotonic revision numbers.
+KFM synchronizes failover state between two clusters. The controller on each cluster pushes its state to the remote cluster and resolves conflicts using timestamps and monotonic revision numbers.
 
 ## Prerequisites
 

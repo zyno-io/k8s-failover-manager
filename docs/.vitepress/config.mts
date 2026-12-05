@@ -1,7 +1,7 @@
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-  title: "k8s-failover-manager",
+  title: "Kube Failover Manager",
   description:
     "Kubernetes operator for automated DNS-based service failover between clusters",
   base: "/k8s-failover-manager/",
@@ -20,7 +20,7 @@ export default defineConfig({
         {
           text: "Introduction",
           items: [
-            { text: "What is k8s-failover-manager?", link: "/guide/overview" },
+            { text: "Overview", link: "/guide/overview" },
             { text: "Getting Started", link: "/guide/getting-started" },
             { text: "Architecture", link: "/guide/architecture" },
           ],

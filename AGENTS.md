@@ -1,4 +1,4 @@
-# k8s-failover-manager - AI Agent Guide
+# Kube Failover Manager (KFM) agent guide
 
 ## Project Overview
 

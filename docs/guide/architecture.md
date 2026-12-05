@@ -2,7 +2,7 @@
 
 ## Components
 
-k8s-failover-manager consists of two main components:
+KFM consists of two main components:
 
 ### Controller Manager
 

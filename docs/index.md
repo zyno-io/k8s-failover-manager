@@ -2,7 +2,7 @@
 layout: home
 
 hero:
-  name: k8s-failover-manager
+  name: Kube Failover Manager
   text: Automated Service Failover for Kubernetes
   tagline: A Kubernetes operator that manages DNS-based service failover between clusters with zero-downtime traffic switching, connection draining, and multi-cluster state synchronization.
   actions:
