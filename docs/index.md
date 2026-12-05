@@ -14,7 +14,7 @@ hero:
       link: /guide/architecture
     - theme: alt
       text: GitHub
-      link: https://github.com/zyno-io/k8s-failover-manager
+      link: https://github.com/zyno-io/kube-failover-manager
 
 features:
   - title: Automated Failover
